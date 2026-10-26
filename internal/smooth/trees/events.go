@@ -200,37 +200,55 @@ func (s *Scene) drawTreeEvent(i int, t tree, at func(x, y float64) (float64, flo
 	}
 }
 
-// drawCobweb spins a web in the fork where t's trunk splits: spokes
-// radiating from the hub and two rings of thread joining them.
+// drawCobweb spins a web across the V where t's trunk first forks: a fan
+// of spokes from the fork between the two branches, and threads sagging
+// from spoke to spoke, unevenly spaced.
 func (s *Scene) drawCobweb(t tree, at func(x, y float64) (float64, float64)) {
-	fork := t.limbs[0] // the trunk; its top is the first fork
-	r := max(4, t.height*0.08)
-	hx, hy := fork.x1, fork.y1+r*0.6
-	const spokes = 6
+	trunk := t.limbs[0]
+	// The branches leaving the fork bound the fan.
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, l := range t.limbs[1:] {
+		if math.Hypot(l.x0-trunk.x1, l.y0-trunk.y1) > 0.5 {
+			continue
+		}
+		a := math.Atan2(l.y1-l.y0, l.x1-l.x0)
+		lo, hi = min(lo, a), max(hi, a)
+	}
+	if hi-lo < 0.3 {
+		return
+	}
+	// Keep the spokes a little inside the branches.
+	lo, hi = lo+0.12, hi-0.12
+	r := max(12, t.height*0.25)
+	const spokes = 4
+	angle := func(k int) float64 { return lo + (hi-lo)*float64(k)/(spokes-1) }
+	thread := scale(webCol, 0.8)
 	for k := range spokes {
-		a := 2 * math.Pi * float64(k) / spokes
+		a := angle(k)
 		for d := 1.0; d <= r; d++ {
-			x, y := at(hx+d*math.Cos(a), hy+d*math.Sin(a))
+			x, y := at(trunk.x1+d*math.Cos(a), trunk.y1+d*math.Sin(a))
 			s.dot(x, y, webCol)
 		}
 	}
-	for _, rr := range []float64{r * 0.45, r * 0.85} {
-		for k := range spokes {
-			a0, a1 := 2*math.Pi*float64(k)/spokes, 2*math.Pi*float64(k+1)/spokes
-			for u := 0.0; u <= 1; u += 0.25 {
-				// Each thread sags a little toward the hub between spokes.
-				a := a0 + (a1-a0)*u
-				d := rr * (1 - 0.15*4*u*(1-u))
-				x, y := at(hx+d*math.Cos(a), hy+d*math.Sin(a))
-				s.dot(x, y, webCol)
+	for i, f := range []float64{0.35, 0.65, 0.95} {
+		for k := 0; k+1 < spokes; k++ {
+			// Each thread hangs a little toward the fork between spokes,
+			// and no two rings are quite evenly spaced.
+			rr := r * (f + 0.04*(hash(t.seed, i, k)-0.5))
+			for u := 0.0; u <= 1; u += 0.1 {
+				a := angle(k) + (angle(k+1)-angle(k))*u
+				d := rr * (1 - 0.18*4*u*(1-u))
+				x, y := at(trunk.x1+d*math.Cos(a), trunk.y1+d*math.Sin(a))
+				s.dot(x, y, thread)
 			}
 		}
 	}
 }
 
 // drawPumpkin sets a jack-o'-lantern on the ground left of the bench (or
-// beside the first tree without one): a ribbed orange body with a stem, its
-// face carved as gaps, and candlelight flickering on the ground around it.
+// beside the first tree without one): a round, ribbed orange body with a
+// stem, its face carved as gaps, and candlelight flickering on the ground
+// around it.
 func (s *Scene) drawPumpkin(ground float64) {
 	x := 0.0
 	if bx, _, bench, _, _, _ := s.park(); bench {
@@ -248,24 +266,35 @@ func (s *Scene) drawPumpkin(ground float64) {
 	for dx := -10.0; dx <= 10; dx++ {
 		s.dot(x+dx, ground+1, scale(lanternCol, k*(1-math.Abs(dx)/11)*0.8))
 	}
-	const w, h = 6.0, 4.0 // half-width and height in dots
+	// A round body 11 dots wide and 9 tall, sitting on the ground.
+	const rx, ry = 5.5, 4.5
+	cy := ground - ry
 	face := map[[2]int]bool{
-		{-3, -3}: true, {-2, -3}: true, {2, -3}: true, {3, -3}: true, // eyes
-		{-3, -1}: true, {-1, -1}: true, {1, -1}: true, {3, -1}: true, // a jagged grin
-		{-2, -2}: true, {0, -2}: true, {2, -2}: true,
+		// triangle eyes
+		{-3, -2}: true, {-2, -2}: true, {-2, -3}: true,
+		{2, -2}: true, {3, -2}: true, {2, -3}: true,
+		// a jagged grin
+		{-3, 1}: true, {-2, 2}: true, {-1, 1}: true, {0, 2}: true, {1, 1}: true, {2, 2}: true, {3, 1}: true,
+		{-2, 1}: true, {0, 1}: true, {2, 1}: true,
 	}
-	for dy := -h; dy <= 0; dy++ {
-		u := (dy + h/2) / (h / 2)
-		half := w * math.Sqrt(max(0, 1-u*u*0.6))
-		for dx := -half; dx <= half; dx++ {
-			if face[[2]int{int(dx), int(dy)}] {
+	dark := scale(pumpkinCol, 0.7)
+	for dy := -ry; dy <= ry; dy++ {
+		for dx := -rx; dx <= rx; dx++ {
+			if (dx*dx)/(rx*rx)+(dy*dy)/(ry*ry) > 1 {
 				continue
 			}
-			s.dot(x+dx, ground+dy, scale(pumpkinCol, 0.85+0.15*k))
+			if face[[2]int{int(math.Round(dx)), int(math.Round(dy))}] {
+				continue
+			}
+			col := scale(pumpkinCol, 0.85+0.15*k)
+			if int(math.Abs(math.Round(dx)))%3 == 2 {
+				col = dark // the ribs
+			}
+			s.dot(x+dx, cy+dy, col)
 		}
 	}
-	s.dot(x, ground-h-1, stemCol)
-	s.dot(x+1, ground-h-2, stemCol)
+	s.dot(x, cy-ry-1, stemCol)
+	s.dot(x+1, cy-ry-2, stemCol)
 }
 
 // drawFestoon strings lights across the park below the calendar: from the
