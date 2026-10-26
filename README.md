@@ -57,6 +57,8 @@ tcal --print | lpr
 | `--with-clock`   | off            | include block clock in print mode          |
 | `--clock-style`  | `block`        | `block \| inline \| boxed`                 |
 | `--look`         | `classic`      | `classic \| thin`; see [Thin look](#thin-look) |
+| `--today-color`  | `3,0`          | today's block: `"background"` or `"background,digits"`, each `#rrggbb` or a palette number `0`–`255` (default: the theme's yellow behind dark digits) |
+| `--cursor-color` | `#4a4a52,#f0f0f0` | the date cursor's block, in the same form (default: slate behind near-white digits) |
 | `--neighbors`    | `auto`         | thin look, the months either side: `auto` (big if they fit, else small) \| `small` (always small) \| `big` (big if they fit, else hidden) |
 | `--bg`           | `none`         | `none`, `random`, or a name from [Backgrounds](#backgrounds) (live mode only) |
 | `--bg-behind`    | `0`            | background opacity behind the calendar and clock, `0`–`100`; `0` keeps it clear. Every step shows in true colour; other palettes are only off or faint |
@@ -106,7 +108,7 @@ tcal --bg hourglass --bg-time 10:55         # nearly full hourglass
 
 ## Date cursor
 
-Press `H`/`L` (a day) or `K`/`J` (a week) to bring out a cursor on today and move it. The month follows it, `h`/`l`/`j`/`k` page it along by months and years, and the date shows as a dim yellow block (today is bright yellow) with a line under the calendar describing it: `Sun 8 Nov · in 13 days · Diwali`. Backgrounds follow the cursor too, so landing on an event's date shows its scene, and `sky` shows that day. `t` brings the cursor back to today and `Esc` puts it away.
+Press `H`/`L` (a day) or `K`/`J` (a week) to bring out a cursor on today and move it. The month follows it, `h`/`l`/`j`/`k` page it along by months and years, and the date shows as a slate block (today is yellow; both are set with `--cursor-color` and `--today-color`) with a line under the calendar describing it: `Sun 8 Nov · in 13 days · Diwali`. Backgrounds follow the cursor too, so landing on an event's date shows its scene, and `sky` shows that day. `t` brings the cursor back to today and `Esc` puts it away.
 
 ## Grid layout
 
@@ -222,6 +224,8 @@ highlight   = "combined"    # combined | reverse | bracket | color | none
 clock-style = "block"       # block | inline | boxed
 look        = "classic"     # classic | thin
 neighbors   = "auto"        # auto | small | big — thin look, the months either side
+today-color  = "3,0"              # today's block: background[,digits], #rrggbb or 0-255
+cursor-color = "#4a4a52,#f0f0f0"  # the date cursor's block
 with-clock  = true
 no-color    = false
 bg          = "random"      # none | random | <background name>

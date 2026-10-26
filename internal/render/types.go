@@ -58,10 +58,19 @@ type Options struct {
 	Neighbors  Neighbors
 	// Birthday names the user's birthday in the selected date's line.
 	Birthday *events.MonthDay
+	// TodayColors and CursorColors colour today's and the cursor's blocks;
+	// zero values keep the defaults.
+	TodayColors  Colors
+	CursorColors Colors
 
 	// selected is State.Selected, for the month renderers.
 	selected time.Time
 }
+
+// Colors is a highlight block's background and digit colours, each a hex
+// colour ("#4a4a52") or a palette number ("3"). An empty field keeps the
+// default.
+type Colors struct{ Bg, Fg string }
 
 // Neighbors selects how the thin look shows the months either side of the
 // current one in the horizontal layout.

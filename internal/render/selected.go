@@ -9,19 +9,21 @@ import (
 	"github.com/v4run/tcal/internal/events"
 )
 
-// cursorColor is a dim yellow, a quieter partner to today's bright accent.
-// The palette has no dim yellow, so it is a fixed colour; terminals without
-// true colour round it to the nearest they have.
-var cursorColor = lipgloss.Color("#7a6830")
+// The cursor's block by default: a neutral slate behind near-white digits,
+// apart from today's accent.
+const (
+	cursorBg = "#4a4a52"
+	cursorFg = "#f0f0f0"
+)
 
-// selectedStyle marks the cursor's day: a solid block in the cursor colour
-// behind light bold digits (today's is bright behind dark ones); underlined
-// when there is no colour.
-func selectedStyle(color bool) lipgloss.Style {
-	if !color {
+// selectedStyle marks the cursor's day: a solid block behind bold digits,
+// in opts.CursorColors or the defaults; underlined when there is no colour.
+func selectedStyle(opts Options) lipgloss.Style {
+	if !opts.Color {
 		return lipgloss.NewStyle().Underline(true).Bold(true)
 	}
-	return lipgloss.NewStyle().Background(cursorColor).Foreground(lipgloss.Color("15")).Bold(true)
+	bg, fg := or(opts.CursorColors.Bg, cursorBg), or(opts.CursorColors.Fg, cursorFg)
+	return lipgloss.NewStyle().Background(lipgloss.Color(bg)).Foreground(lipgloss.Color(fg)).Bold(true)
 }
 
 // isSelected reports whether d is the date under the cursor.

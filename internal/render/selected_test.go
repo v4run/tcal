@@ -43,11 +43,11 @@ func TestFrame_ShowsTheCursor(t *testing.T) {
 	if !strings.Contains(ansi.Strip(got), "Sat 24 Oct · in 3 days") {
 		t.Error("classic: missing the selected date's line")
 	}
-	if !strings.Contains(got, selectedStyle(false).Render("24")) {
+	if !strings.Contains(got, selectedStyle(Options{}).Render("24")) {
 		t.Error("classic without colour: the 24th is not underlined")
 	}
 	classic.Color = true
-	if got := Frame(st, classic); !strings.Contains(got, selectedStyle(true).Render("24")) {
+	if got := Frame(st, classic); !strings.Contains(got, selectedStyle(Options{Color: true}).Render("24")) {
 		t.Error("classic: the 24th is not in the cursor colour")
 	}
 
@@ -60,7 +60,7 @@ func TestFrame_ShowsTheCursor(t *testing.T) {
 	if strings.Contains(got, "┌") {
 		t.Error("thin with colour: the cursor should have no brackets")
 	}
-	if !strings.Contains(got, selectedStyle(true).Render(" ╺┓ ╻╻ ")) {
+	if !strings.Contains(got, selectedStyle(Options{Color: true}).Render(" ╺┓ ╻╻ ")) {
 		t.Error("thin: the 24th is not in the cursor colour")
 	}
 	thin.Color = false
@@ -82,5 +82,22 @@ func TestFrame_CursorLineCountsTowardFitting(t *testing.T) {
 	}
 	if n := len(strings.Split(got, "\n")); n != 25 {
 		t.Errorf("frame is %d lines, want 25", n)
+	}
+}
+
+func TestFrame_CustomColors(t *testing.T) {
+	st := horizState(120, 40)
+	st.Selected = time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
+	o := Options{WeekStart: time.Sunday, Highlight: HighlightAll, WithClock: true, Color: true, Look: LookThin,
+		TodayColors: Colors{Bg: "#112233", Fg: "#445566"}, CursorColors: Colors{Bg: "#778899"}}
+	got := Frame(st, o)
+	for _, want := range []string{"48;2;17;34;51", "38;2;68;85;102", "48;2;119;136;153", "38;2;240;240;240"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("thin: missing %q (today #112233 on #445566, cursor #778899 keeping its default digits)", want)
+		}
+	}
+	o.Look = LookClassic
+	if got := Frame(st, o); !strings.Contains(got, "48;2;17;34;51") || !strings.Contains(got, "48;2;119;136;153") {
+		t.Error("classic: custom today or cursor colour missing")
 	}
 }

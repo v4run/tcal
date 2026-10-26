@@ -116,9 +116,9 @@ func RenderThinMonth(m calendar.Month, today time.Time, opts Options) string {
 			st := lipgloss.NewStyle()
 			switch {
 			case isToday:
-				st = todayStyle(opts.Highlight)
+				st = todayStyle(opts)
 			case sel:
-				st = selectedStyle(true)
+				st = selectedStyle(opts)
 			case d.Date.Weekday() == time.Saturday || d.Date.Weekday() == time.Sunday:
 				st = st.Foreground(weekendColor)
 			case hasToday && d.Date.Before(today):
@@ -166,11 +166,13 @@ func thinDay(day int, isToday, bracket bool, opts Options) [3]string {
 // todayStyle maps the highlight mask to a style for today's thin cell.
 // Combined and color fill the whole cell with the accent color behind
 // dark bold digits; reverse inverts it.
-func todayStyle(mask HighlightMask) lipgloss.Style {
+func todayStyle(opts Options) lipgloss.Style {
+	mask := opts.Highlight
 	st := lipgloss.NewStyle()
 	switch {
 	case mask&HighlightColor != 0:
-		st = st.Background(accentColor).Foreground(lipgloss.Color("0")).Bold(true)
+		bg := or(opts.TodayColors.Bg, string(accentColor))
+		st = st.Background(lipgloss.Color(bg)).Foreground(lipgloss.Color(or(opts.TodayColors.Fg, "0"))).Bold(true)
 	case mask&HighlightReverse != 0:
 		st = st.Reverse(true)
 	}
