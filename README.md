@@ -106,7 +106,7 @@ tcal --bg hourglass --bg-time 10:55         # nearly full hourglass
 
 ## Date cursor
 
-Press `H`/`L` (a day) or `K`/`J` (a week) to bring out a cursor on today and move it. The month follows it, `h`/`l`/`j`/`k` page it along by months and years, and a line under the calendar describes the date: `Sun 8 Nov 2026 · in 13 days · week 45 · Diwali`. Backgrounds follow the cursor too, so landing on an event's date shows its scene, and `sky` shows that day. `t` brings the cursor back to today and `Esc` puts it away.
+Press `H`/`L` (a day) or `K`/`J` (a week) to bring out a cursor on today and move it. The month follows it, `h`/`l`/`j`/`k` page it along by months and years, and the date shows in a soft blue with a line under the calendar describing it: `Sun 8 Nov · in 13 days · Diwali`. Backgrounds follow the cursor too, so landing on an event's date shows its scene, and `sky` shows that day. `t` brings the cursor back to today and `Esc` puts it away.
 
 ## Grid layout
 

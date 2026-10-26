@@ -16,14 +16,14 @@ func TestSelectedLine(t *testing.T) {
 		sel  time.Time
 		want string
 	}{
-		{today, "Mon 26 Oct 2026 · today · week 44"},
-		{today.AddDate(0, 0, 1), "Tue 27 Oct 2026 · tomorrow · week 44"},
-		{today.AddDate(0, 0, -1), "Sun 25 Oct 2026 · yesterday · week 43"},
-		{time.Date(2026, 11, 8, 0, 0, 0, 0, time.Local), "Sun 8 Nov 2026 · in 13 days · week 45 · Diwali"},
-		{time.Date(2026, 10, 31, 0, 0, 0, 0, time.Local), "Sat 31 Oct 2026 · in 5 days · week 44 · Halloween"},
-		{time.Date(2026, 12, 31, 0, 0, 0, 0, time.Local), "Thu 31 Dec 2026 · in 66 days · week 53 · New Year"},
-		{time.Date(2027, 5, 17, 0, 0, 0, 0, time.Local), "Mon 17 May 2027 · in 203 days · week 20 · Birthday"},
-		{time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), "Thu 1 Jan 2026 · 298 days ago · week 1 · New Year"},
+		{today, "Mon 26 Oct · today"},
+		{today.AddDate(0, 0, 1), "Tue 27 Oct · tomorrow"},
+		{today.AddDate(0, 0, -1), "Sun 25 Oct · yesterday"},
+		{time.Date(2026, 11, 8, 0, 0, 0, 0, time.Local), "Sun 8 Nov · in 13 days · Diwali"},
+		{time.Date(2026, 10, 31, 0, 0, 0, 0, time.Local), "Sat 31 Oct · in 5 days · Halloween"},
+		{time.Date(2026, 12, 31, 0, 0, 0, 0, time.Local), "Thu 31 Dec · in 66 days · New Year"},
+		{time.Date(2027, 5, 17, 0, 0, 0, 0, time.Local), "Mon 17 May 2027 · in 203 days · Birthday"},
+		{time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), "Thu 1 Jan · 298 days ago · New Year"},
 	} {
 		got := selectedLine(State{Today: today, Selected: tc.sel}, Options{Birthday: bday})
 		if got != tc.want {
@@ -40,21 +40,32 @@ func TestFrame_ShowsTheCursor(t *testing.T) {
 	st.Selected = time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
 	classic := Options{WeekStart: time.Sunday, Highlight: HighlightAll, WithClock: true}
 	got := Frame(st, classic)
-	if !strings.Contains(ansi.Strip(got), "Sat 24 Oct 2026 · in 3 days · week 43") {
+	if !strings.Contains(ansi.Strip(got), "Sat 24 Oct · in 3 days") {
 		t.Error("classic: missing the selected date's line")
 	}
-	if !strings.Contains(got, selectedStyle.Render("24")) {
-		t.Error("classic: the 24th is not underlined")
+	if !strings.Contains(got, selectedStyle(false).Render("24")) {
+		t.Error("classic without colour: the 24th is not underlined")
+	}
+	classic.Color = true
+	if got := Frame(st, classic); !strings.Contains(got, selectedStyle(true).Render("24")) {
+		t.Error("classic: the 24th is not in the cursor colour")
 	}
 
 	thin := classic
 	thin.Look, thin.Color = LookThin, true
-	got = ansi.Strip(Frame(st, thin))
-	if !strings.Contains(got, "Sat 24 Oct 2026") {
+	got = Frame(st, thin)
+	if !strings.Contains(ansi.Strip(got), "Sat 24 Oct") {
 		t.Error("thin: missing the selected date's line")
 	}
-	if strings.Count(got, "┌") != 1 {
-		t.Errorf("thin: want one bracketed cell (the cursor), got %d", strings.Count(got, "┌"))
+	if strings.Contains(got, "┌") {
+		t.Error("thin with colour: the cursor should have no brackets")
+	}
+	if !strings.Contains(got, selectedStyle(true).Render(" ╺┓ ╻╻ ")) {
+		t.Error("thin: the 24th is not in the cursor colour")
+	}
+	thin.Color = false
+	if got := ansi.Strip(Frame(st, thin)); strings.Count(got, "┌") != 2 {
+		t.Errorf("thin without colour: want brackets on today and the cursor, got %d", strings.Count(got, "┌"))
 	}
 }
 

@@ -110,11 +110,15 @@ func RenderThinMonth(m calendar.Month, today time.Time, opts Options) string {
 				continue
 			}
 			isToday := hasToday && sameYMD(d.Date, today)
-			cell := thinDay(d.Date.Day(), isToday, isSelected(d.Date, opts), opts)
+			sel := isSelected(d.Date, opts)
+			// Without colour the cursor needs brackets to be seen.
+			cell := thinDay(d.Date.Day(), isToday, sel && !opts.Color, opts)
 			st := lipgloss.NewStyle()
 			switch {
 			case isToday:
 				st = todayStyle(opts.Highlight)
+			case sel:
+				st = selectedStyle(true)
 			case d.Date.Weekday() == time.Saturday || d.Date.Weekday() == time.Sunday:
 				st = st.Foreground(weekendColor)
 			case hasToday && d.Date.Before(today):
@@ -134,10 +138,10 @@ func RenderThinMonth(m calendar.Month, today time.Time, opts Options) string {
 // weekendColor is ANSI 8, the terminal's themed grey.
 var weekendColor = lipgloss.Color("8")
 
-// thinDay returns the three rows of a day cell, each thinCell wide. The
-// cursor gets corner brackets, as does today when they are asked for or
-// when color is off.
-func thinDay(day int, isToday, selected bool, opts Options) [3]string {
+// thinDay returns the three rows of a day cell, each thinCell wide. It gets
+// corner brackets when bracket is set (the cursor without colour), as does
+// today when they are asked for or when color is off.
+func thinDay(day int, isToday, bracket bool, opts Options) [3]string {
 	var cell [3]string
 	digits := []rune(fmt.Sprint(day))
 	for r := range cell {
@@ -147,7 +151,7 @@ func thinDay(day int, isToday, selected bool, opts Options) [3]string {
 		}
 		cell[r] = fmt.Sprintf("%5s", strings.Join(parts, " "))
 	}
-	bracket := selected || isToday && (opts.Highlight&HighlightBracket != 0 ||
+	bracket = bracket || isToday && (opts.Highlight&HighlightBracket != 0 ||
 		!opts.Color && opts.Highlight != HighlightNone)
 	left, right := [3]string{" ", " ", " "}, [3]string{" ", " ", " "}
 	if bracket {

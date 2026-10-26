@@ -75,9 +75,8 @@ func RenderMonth(m calendar.Month, today time.Time, opts Options) string {
 					cells[c] = pad + Highlight(bare, opts.Highlight)
 				}
 			} else if isSelected(d.Date, opts) {
-				// The cursor: underlined, bold digits.
 				bare := strings.TrimLeft(text, " ")
-				cells[c] = text[:len(text)-len(bare)] + selectedStyle.Render(bare)
+				cells[c] = text[:len(text)-len(bare)] + selectedStyle(opts.Color).Render(bare)
 			} else {
 				cells[c] = text
 			}

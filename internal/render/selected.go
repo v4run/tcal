@@ -9,8 +9,18 @@ import (
 	"github.com/v4run/tcal/internal/events"
 )
 
-// selectedStyle marks the cursor's day in the classic look.
-var selectedStyle = lipgloss.NewStyle().Underline(true).Bold(true)
+// cursorColor is ANSI 4, the terminal's themed blue: a second accent, so
+// the cursor reads apart from today's yellow.
+var cursorColor = lipgloss.Color("4")
+
+// selectedStyle marks the cursor's day: bold in the cursor colour, or
+// underlined when there is no colour.
+func selectedStyle(color bool) lipgloss.Style {
+	if !color {
+		return lipgloss.NewStyle().Underline(true).Bold(true)
+	}
+	return lipgloss.NewStyle().Foreground(cursorColor).Bold(true)
+}
 
 // isSelected reports whether d is the date under the cursor.
 func isSelected(d time.Time, opts Options) bool {
@@ -18,18 +28,21 @@ func isSelected(d time.Time, opts Options) bool {
 }
 
 // selectedLine describes the date under the cursor relative to today, e.g.
-// "Sat 14 Nov 2026 · in 19 days · week 46 · Diwali", or "" without one.
+// "Sun 8 Nov · in 13 days · Diwali", with the year only when it is not
+// today's; "" without a cursor.
 func selectedLine(state State, opts Options) string {
 	sel := state.Selected
 	if sel.IsZero() {
 		return ""
 	}
-	parts := []string{sel.Format("Mon 2 Jan 2006")}
+	layout := "Mon 2 Jan"
+	if state.Today.IsZero() || sel.Year() != state.Today.Year() {
+		layout += " 2006"
+	}
+	parts := []string{sel.Format(layout)}
 	if !state.Today.IsZero() {
 		parts = append(parts, relDays(dayDiff(state.Today, sel)))
 	}
-	_, week := sel.ISOWeek()
-	parts = append(parts, fmt.Sprintf("week %d", week))
 	// An event shows if it is on at any time that day.
 	for _, h := range []int{0, 12, 23} {
 		at := time.Date(sel.Year(), sel.Month(), sel.Day(), h, 0, 0, 0, sel.Location())
