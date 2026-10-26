@@ -10,16 +10,17 @@ import (
 )
 
 // cursorColor is ANSI 4, the terminal's themed blue: a second accent, so
-// the cursor reads apart from today's yellow.
+// the cursor's block reads apart from today's yellow one.
 var cursorColor = lipgloss.Color("4")
 
-// selectedStyle marks the cursor's day: bold in the cursor colour, or
-// underlined when there is no colour.
+// selectedStyle marks the cursor's day: a solid block in the cursor colour
+// behind bright bold digits, like today's in its accent; underlined when
+// there is no colour.
 func selectedStyle(color bool) lipgloss.Style {
 	if !color {
 		return lipgloss.NewStyle().Underline(true).Bold(true)
 	}
-	return lipgloss.NewStyle().Foreground(cursorColor).Bold(true)
+	return lipgloss.NewStyle().Background(cursorColor).Foreground(lipgloss.Color("15")).Bold(true)
 }
 
 // isSelected reports whether d is the date under the cursor.
