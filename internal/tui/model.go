@@ -21,6 +21,8 @@ type Model struct {
 	bgMono bool
 	// bgOffset shifts the clock that time-aware backgrounds see.
 	bgOffset time.Duration
+	// baseOffset is bgOffset without the date cursor: the --bg-time shift.
+	baseOffset time.Duration
 	// bgMode and bgRGB select how true-colour scenes are drawn: the colour
 	// depth and the terminal background they are blended toward.
 	bgMode palette.Mode
@@ -123,6 +125,7 @@ func (m Model) WithBackgroundMono() Model {
 // WithBackground, so Random's choice sees the shifted time.
 func (m Model) WithBackgroundTime(t time.Time) Model {
 	m.bgOffset = t.Sub(m.state.Now)
+	m.baseOffset = m.bgOffset
 	m.syncClock()
 	return m
 }
@@ -204,15 +207,30 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	case "q", "ctrl+c":
 		return m, tea.Quit
 	case "h", "left":
-		m.state.Anchor = m.state.Anchor.AddDate(0, -1, 0)
+		m = m.page(-1)
 	case "l", "right":
-		m.state.Anchor = m.state.Anchor.AddDate(0, 1, 0)
+		m = m.page(1)
 	case "j", "down":
-		m.state.Anchor = m.state.Anchor.AddDate(-1, 0, 0)
+		m = m.page(-12)
 	case "k", "up":
-		m.state.Anchor = m.state.Anchor.AddDate(1, 0, 0)
+		m = m.page(12)
+	case "H", "shift+left":
+		m = m.moveCursor(-1)
+	case "L", "shift+right":
+		m = m.moveCursor(1)
+	case "K", "shift+up":
+		m = m.moveCursor(-7)
+	case "J", "shift+down":
+		m = m.moveCursor(7)
+	case "esc":
+		m.state.Selected = time.Time{}
+		m.bgOffset = m.baseOffset
 	case "t":
 		t := m.state.Today
+		if !m.state.Selected.IsZero() {
+			m = m.selectDate(t)
+			break
+		}
 		m.state.Anchor = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location())
 	case "1":
 		m.state.Layout = render.LayoutHorizontal
@@ -224,6 +242,52 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		m = m.WithBackgroundBehind(m.bgBehind + behindStep)
 	}
 	return m, nil
+}
+
+// page moves the calendar by months; with the date cursor out, the cursor
+// moves with it, kept to the last day of a shorter month.
+func (m Model) page(months int) Model {
+	if m.state.Selected.IsZero() {
+		m.state.Anchor = m.state.Anchor.AddDate(0, months, 0)
+		return m
+	}
+	s := m.state.Selected
+	first := time.Date(s.Year(), s.Month(), 1, 0, 0, 0, 0, s.Location()).AddDate(0, months, 0)
+	last := first.AddDate(0, 1, -1).Day()
+	return m.selectDate(first.AddDate(0, 0, min(s.Day(), last)-1))
+}
+
+// moveCursor moves the date cursor by days, first bringing it out on today
+// (or on the 1st when today's month is not on screen).
+func (m Model) moveCursor(days int) Model {
+	sel := m.state.Selected
+	if sel.IsZero() {
+		t, a := m.state.Today, m.state.Anchor
+		sel = time.Date(a.Year(), a.Month(), 1, 0, 0, 0, 0, a.Location())
+		if t.Year() == a.Year() && t.Month() == a.Month() {
+			sel = t
+		}
+	}
+	return m.selectDate(sel.AddDate(0, 0, days))
+}
+
+// selectDate puts the date cursor on d, shows d's month, and moves the
+// background's clock to d, keeping its time of day (and any --bg-time
+// shift).
+func (m Model) selectDate(d time.Time) Model {
+	d = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, d.Location())
+	m.state.Selected = d
+	m.state.Anchor = time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, d.Location())
+	bgNow := m.state.Now.Add(m.baseOffset)
+	m.bgOffset = m.baseOffset + time.Duration(daysBetween(bgNow, d))*24*time.Hour
+	return m
+}
+
+// daysBetween is the number of calendar days from a to b.
+func daysBetween(a, b time.Time) int {
+	da := time.Date(a.Year(), a.Month(), a.Day(), 12, 0, 0, 0, time.UTC)
+	db := time.Date(b.Year(), b.Month(), b.Day(), 12, 0, 0, 0, time.UTC)
+	return int(db.Sub(da).Hours() / 24)
 }
 
 // View renders the current frame. The calendar frame is reused until the

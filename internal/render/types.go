@@ -1,6 +1,10 @@
 package render
 
-import "time"
+import (
+	"time"
+
+	"github.com/v4run/tcal/internal/events"
+)
 
 // Layout selects the multi-month arrangement.
 type Layout int
@@ -39,6 +43,8 @@ type State struct {
 	Months int // 0 = layout default
 	Width  int
 	Height int // 0 disables vertical centering (print mode)
+	// Selected is the date under the cursor; zero when there is none.
+	Selected time.Time
 }
 
 // Options configures rendering. WithClock applies only to print mode.
@@ -50,7 +56,21 @@ type Options struct {
 	WithClock  bool
 	Look       Look
 	Neighbors  Neighbors
+	// Birthday names the user's birthday in the selected date's line.
+	Birthday *events.MonthDay
+	// TodayColors and CursorColors colour today's and the cursor's blocks;
+	// zero values keep the defaults.
+	TodayColors  Colors
+	CursorColors Colors
+
+	// selected is State.Selected, for the month renderers.
+	selected time.Time
 }
+
+// Colors is a highlight block's background and digit colours, each a hex
+// colour ("#4a4a52") or a palette number ("3"). An empty field keeps the
+// default.
+type Colors struct{ Bg, Fg string }
 
 // Neighbors selects how the thin look shows the months either side of the
 // current one in the horizontal layout.

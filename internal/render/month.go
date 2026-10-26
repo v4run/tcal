@@ -64,7 +64,7 @@ func RenderMonth(m calendar.Month, today time.Time, opts Options) string {
 				if opts.Highlight&HighlightBracket != 0 {
 					// Brackets supply their own boundaries, so drop the "%2d"
 					// padding and signal the join to skip the next separator.
-					cells[c] = Highlight(strings.TrimLeft(text, " "), opts.Highlight)
+					cells[c] = highlightToday(strings.TrimLeft(text, " "), opts)
 					bracketedAt = c
 				} else {
 					// Highlight only the digit(s); keep any "%2d" pad space
@@ -72,8 +72,11 @@ func RenderMonth(m calendar.Month, today time.Time, opts Options) string {
 					// styled block stays tight to the number.
 					bare := strings.TrimLeft(text, " ")
 					pad := text[:len(text)-len(bare)]
-					cells[c] = pad + Highlight(bare, opts.Highlight)
+					cells[c] = pad + highlightToday(bare, opts)
 				}
+			} else if isSelected(d.Date, opts) {
+				bare := strings.TrimLeft(text, " ")
+				cells[c] = text[:len(text)-len(bare)] + selectedStyle(opts).Render(bare)
 			} else {
 				cells[c] = text
 			}

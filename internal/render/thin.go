@@ -110,11 +110,15 @@ func RenderThinMonth(m calendar.Month, today time.Time, opts Options) string {
 				continue
 			}
 			isToday := hasToday && sameYMD(d.Date, today)
-			cell := thinDay(d.Date.Day(), isToday, opts)
+			sel := isSelected(d.Date, opts)
+			// Without colour the cursor needs brackets to be seen.
+			cell := thinDay(d.Date.Day(), isToday, sel && !opts.Color, opts)
 			st := lipgloss.NewStyle()
 			switch {
 			case isToday:
-				st = todayStyle(opts.Highlight)
+				st = todayStyle(opts)
+			case sel:
+				st = selectedStyle(opts)
 			case d.Date.Weekday() == time.Saturday || d.Date.Weekday() == time.Sunday:
 				st = st.Foreground(weekendColor)
 			case hasToday && d.Date.Before(today):
@@ -134,9 +138,10 @@ func RenderThinMonth(m calendar.Month, today time.Time, opts Options) string {
 // weekendColor is ANSI 8, the terminal's themed grey.
 var weekendColor = lipgloss.Color("8")
 
-// thinDay returns the three rows of a day cell, each thinCell wide. Today
-// gets corner brackets when they are asked for, or when color is off.
-func thinDay(day int, isToday bool, opts Options) [3]string {
+// thinDay returns the three rows of a day cell, each thinCell wide. It gets
+// corner brackets when bracket is set (the cursor without colour), as does
+// today when they are asked for or when color is off.
+func thinDay(day int, isToday, bracket bool, opts Options) [3]string {
 	var cell [3]string
 	digits := []rune(fmt.Sprint(day))
 	for r := range cell {
@@ -146,7 +151,7 @@ func thinDay(day int, isToday bool, opts Options) [3]string {
 		}
 		cell[r] = fmt.Sprintf("%5s", strings.Join(parts, " "))
 	}
-	bracket := isToday && (opts.Highlight&HighlightBracket != 0 ||
+	bracket = bracket || isToday && (opts.Highlight&HighlightBracket != 0 ||
 		!opts.Color && opts.Highlight != HighlightNone)
 	left, right := [3]string{" ", " ", " "}, [3]string{" ", " ", " "}
 	if bracket {
@@ -161,11 +166,13 @@ func thinDay(day int, isToday bool, opts Options) [3]string {
 // todayStyle maps the highlight mask to a style for today's thin cell.
 // Combined and color fill the whole cell with the accent color behind
 // dark bold digits; reverse inverts it.
-func todayStyle(mask HighlightMask) lipgloss.Style {
+func todayStyle(opts Options) lipgloss.Style {
+	mask := opts.Highlight
 	st := lipgloss.NewStyle()
 	switch {
 	case mask&HighlightColor != 0:
-		st = st.Background(accentColor).Foreground(lipgloss.Color("0")).Bold(true)
+		bg := or(opts.TodayColors.Bg, string(accentColor))
+		st = st.Background(lipgloss.Color(bg)).Foreground(lipgloss.Color(or(opts.TodayColors.Fg, "0"))).Bold(true)
 	case mask&HighlightReverse != 0:
 		st = st.Reverse(true)
 	}

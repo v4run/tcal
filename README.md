@@ -34,7 +34,10 @@ tcal --print | lpr
 | j / ↓           | Previous year                   |
 | k / ↑           | Next year                       |
 | 1 / 2           | Layout: horizontal / grid                    |
-| t               | Jump to today                   |
+| H / L (Shift-← / →) | Date cursor: previous / next day |
+| K / J (Shift-↑ / ↓) | Date cursor: a week back / on  |
+| t               | Jump to today (moves the cursor there when it is out) |
+| Esc             | Put the date cursor away        |
 | [ / ]           | Background behind the calendar: less / more (see `--bg-behind`) |
 | q / Ctrl-C      | Quit                            |
 
@@ -54,6 +57,8 @@ tcal --print | lpr
 | `--with-clock`   | off            | include block clock in print mode          |
 | `--clock-style`  | `block`        | `block \| inline \| boxed`                 |
 | `--look`         | `classic`      | `classic \| thin`; see [Thin look](#thin-look) |
+| `--today-color`  | `3,0`          | today's block: `"background"` or `"background,digits"`, each `#rrggbb` or a palette number `0`–`255` (default: the theme's yellow behind dark digits) |
+| `--cursor-color` | `#4a4a52,#f0f0f0` | the date cursor's block, in the same form (default: slate behind near-white digits) |
 | `--neighbors`    | `auto`         | thin look, the months either side: `auto` (big if they fit, else small) \| `small` (always small) \| `big` (big if they fit, else hidden) |
 | `--bg`           | `none`         | `none`, `random`, or a name from [Backgrounds](#backgrounds) (live mode only) |
 | `--bg-behind`    | `0`            | background opacity behind the calendar and clock, `0`–`100`; `0` keeps it clear. Every step shows in true colour; other palettes are only off or faint |
@@ -100,6 +105,10 @@ tcal --bg hourglass --bg-time 10:55         # nearly full hourglass
 ```
 
 `seasons` follows the month on screen — page with `h`/`l` to change the season.
+
+## Date cursor
+
+Press `H`/`L` (a day) or `K`/`J` (a week) to bring out a cursor on today and move it. The month follows it, `h`/`l`/`j`/`k` page it along by months and years, and the date shows as a slate block (today is yellow; both are set with `--cursor-color` and `--today-color`) with a line under the calendar describing it: `Sun 8 Nov · in 13 days · Diwali`. Backgrounds follow the cursor too, so landing on an event's date shows its scene, and `sky` shows that day. `t` brings the cursor back to today and `Esc` puts it away.
 
 ## Grid layout
 
@@ -215,6 +224,8 @@ highlight   = "combined"    # combined | reverse | bracket | color | none
 clock-style = "block"       # block | inline | boxed
 look        = "classic"     # classic | thin
 neighbors   = "auto"        # auto | small | big — thin look, the months either side
+today-color  = "3,0"              # today's block: background[,digits], #rrggbb or 0-255
+cursor-color = "#4a4a52,#f0f0f0"  # the date cursor's block
 with-clock  = true
 no-color    = false
 bg          = "random"      # none | random | <background name>
@@ -257,6 +268,7 @@ After any change to layout/centering code, run through:
 - [ ] `tcal --bg aquarium` vs `tcal --bg aquarium --bg-color=false` — tinted vs plain dim; `NO_COLOR=1` shows no escapes.
 - [ ] `tcal --bg sky --bg-time 22:30` — night sky and moon, while the calendar header shows the real time.
 - [ ] `tcal --bg-style smooth --bg rain` — braille drizzle, smooth motion.
+- [ ] `tcal --bg trees --bg-style smooth`, then `J` twice from late October — the cursor walks into November, the line names Diwali and diyas appear; `Esc` takes them away.
 - [ ] `tcal --look thin --months 1` — thin clock with a seconds bar over this month in big day numbers; shrink the terminal and it falls back to classic.
 - [ ] `tcal --look thin` at 120 columns — thin October between small, dim September and November; widen past 151 for three thin months, narrow below 95 for October alone.
 - [ ] `NO_COLOR=1 tcal --look thin --months 1` — today in corner brackets, no escapes.

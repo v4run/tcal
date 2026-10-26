@@ -143,6 +143,8 @@ func configure(args []string, stderr io.Writer, now time.Time) (runConfig, error
 	width := fs.Int("width", 0, "terminal width (print mode only)")
 	withClock := fs.Bool("with-clock", false, "include block clock in print mode")
 	clockStyle := fs.String("clock-style", "block", "block|inline|boxed")
+	todayColor := fs.String("today-color", defaultTodayColor, `today's block: "background" or "background,digits", each #rrggbb or a palette number 0-255`)
+	cursorColor := fs.String("cursor-color", defaultCursorColor, `the date cursor's block: "background" or "background,digits", each #rrggbb or a palette number 0-255`)
 	neighbors := fs.String("neighbors", "auto", "thin look, the months either side of this one: auto (big if they fit, else small) | small (always small) | big (big if they fit, else hidden)")
 	look := fs.String("look", "classic", "clock and calendar look: classic|thin (thin falls back to classic when it does not fit)")
 	bgS := fs.String("bg", "none", "ambient background in live mode: none|random|"+strings.Join(tui.Backgrounds(), "|"))
@@ -192,22 +194,24 @@ func configure(args []string, stderr io.Writer, now time.Time) (runConfig, error
 	}
 
 	validators := map[string]func(string) error{
-		"layout":      func(s string) error { _, err := parseLayout(s); return err },
-		"week-start":  func(s string) error { _, err := parseWeekStart(s); return err },
-		"highlight":   func(s string) error { _, err := parseHighlight(s); return err },
-		"clock-style": func(s string) error { _, err := parseClockStyle(s); return err },
-		"look":        func(s string) error { _, err := parseLook(s); return err },
-		"bg":          func(s string) error { _, err := parseBackground(s); return err },
-		"bg-style":    func(s string) error { _, err := parseBgStyle(s); return err },
-		"bg-palette":  func(s string) error { _, err := parseBgPalette(s); return err },
-		"no-color":    func(s string) error { _, err := strconv.ParseBool(s); return err },
-		"with-clock":  func(s string) error { _, err := strconv.ParseBool(s); return err },
-		"neighbors":   func(s string) error { _, err := parseNeighbors(s); return err },
-		"bg-color":    func(s string) error { _, err := strconv.ParseBool(s); return err },
-		"events":      func(s string) error { _, err := strconv.ParseBool(s); return err },
-		"months":      func(s string) error { _, err := strconv.Atoi(s); return err },
-		"bg-behind":   func(s string) error { _, err := parseBgBehind(s); return err },
-		"width":       func(s string) error { _, err := strconv.Atoi(s); return err },
+		"layout":       func(s string) error { _, err := parseLayout(s); return err },
+		"week-start":   func(s string) error { _, err := parseWeekStart(s); return err },
+		"highlight":    func(s string) error { _, err := parseHighlight(s); return err },
+		"clock-style":  func(s string) error { _, err := parseClockStyle(s); return err },
+		"look":         func(s string) error { _, err := parseLook(s); return err },
+		"bg":           func(s string) error { _, err := parseBackground(s); return err },
+		"bg-style":     func(s string) error { _, err := parseBgStyle(s); return err },
+		"bg-palette":   func(s string) error { _, err := parseBgPalette(s); return err },
+		"no-color":     func(s string) error { _, err := strconv.ParseBool(s); return err },
+		"with-clock":   func(s string) error { _, err := strconv.ParseBool(s); return err },
+		"neighbors":    func(s string) error { _, err := parseNeighbors(s); return err },
+		"today-color":  func(s string) error { _, err := parseColors(s); return err },
+		"cursor-color": func(s string) error { _, err := parseColors(s); return err },
+		"bg-color":     func(s string) error { _, err := strconv.ParseBool(s); return err },
+		"events":       func(s string) error { _, err := strconv.ParseBool(s); return err },
+		"months":       func(s string) error { _, err := strconv.Atoi(s); return err },
+		"bg-behind":    func(s string) error { _, err := parseBgBehind(s); return err },
+		"width":        func(s string) error { _, err := strconv.Atoi(s); return err },
 	}
 	keys := make([]string, 0, len(cfg.Flags))
 	for k := range cfg.Flags {
@@ -283,6 +287,16 @@ func configure(args []string, stderr io.Writer, now time.Time) (runConfig, error
 	}
 	if opts.Neighbors, err = parseNeighbors(*neighbors); err != nil {
 		return runConfig{}, err
+	}
+	opts.Birthday = bgOpts.Birthday
+	if opts.CursorColors, err = parseColors(*cursorColor); err != nil {
+		return runConfig{}, err
+	}
+	// The default today keeps the theme's yellow drawn the classic way.
+	if *todayColor != defaultTodayColor {
+		if opts.TodayColors, err = parseColors(*todayColor); err != nil {
+			return runConfig{}, err
+		}
 	}
 
 	return runConfig{
@@ -415,6 +429,40 @@ func parseBgBehind(s string) (int, error) {
 		return 0, fmt.Errorf("invalid --bg-behind %q (expected 0-100)", s)
 	}
 	return n, nil
+}
+
+// The highlight colours' defaults: the theme's yellow behind dark digits for
+// today, a slate behind near-white digits for the cursor.
+const (
+	defaultTodayColor  = "3,0"
+	defaultCursorColor = "#4a4a52,#f0f0f0"
+)
+
+// parseColors reads "background" or "background,digits", each a #rrggbb
+// hex colour or a palette number 0-255.
+func parseColors(s string) (render.Colors, error) {
+	parts := strings.Split(s, ",")
+	if len(parts) > 2 {
+		return render.Colors{}, fmt.Errorf(`invalid colour %q (expected "background" or "background,digits")`, s)
+	}
+	for i, p := range parts {
+		p = strings.TrimSpace(p)
+		parts[i] = p
+		if n, err := strconv.Atoi(p); err == nil && n >= 0 && n <= 255 {
+			continue
+		}
+		if len(p) == 7 && p[0] == '#' {
+			if _, err := strconv.ParseUint(p[1:], 16, 32); err == nil {
+				continue
+			}
+		}
+		return render.Colors{}, fmt.Errorf("invalid colour %q in %q (expected #rrggbb or 0-255)", p, s)
+	}
+	c := render.Colors{Bg: parts[0]}
+	if len(parts) == 2 {
+		c.Fg = parts[1]
+	}
+	return c, nil
 }
 
 func parseNeighbors(s string) (render.Neighbors, error) {

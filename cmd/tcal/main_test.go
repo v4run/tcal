@@ -320,3 +320,25 @@ func TestConfigure_NoColorBeatsPalette(t *testing.T) {
 		t.Errorf("NO_COLOR: color = %v, %v", rc.opts.Color, err)
 	}
 }
+
+func TestParseColors(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want render.Colors
+		ok   bool
+	}{
+		{"#4a4a52,#f0f0f0", render.Colors{Bg: "#4a4a52", Fg: "#f0f0f0"}, true},
+		{"3", render.Colors{Bg: "3"}, true},
+		{"3, 0", render.Colors{Bg: "3", Fg: "0"}, true},
+		{"#ABCDEF", render.Colors{Bg: "#ABCDEF"}, true},
+		{"#zzz", render.Colors{}, false},
+		{"256", render.Colors{}, false},
+		{"1,2,3", render.Colors{}, false},
+		{"", render.Colors{}, false},
+	} {
+		got, err := parseColors(tc.in)
+		if (err == nil) != tc.ok || got != tc.want {
+			t.Errorf("parseColors(%q) = %+v, %v; want %+v, ok=%v", tc.in, got, err, tc.want, tc.ok)
+		}
+	}
+}
