@@ -9,18 +9,19 @@ import (
 	"github.com/v4run/tcal/internal/events"
 )
 
-// cursorColor is ANSI 4, the terminal's themed blue: a second accent, so
-// the cursor's block reads apart from today's yellow one.
-var cursorColor = lipgloss.Color("4")
+// cursorColor is ANSI 6, the terminal's themed cyan: a second light accent,
+// so the cursor's block reads apart from today's yellow one and dark digits
+// stand out on it.
+var cursorColor = lipgloss.Color("6")
 
 // selectedStyle marks the cursor's day: a solid block in the cursor colour
-// behind bright bold digits, like today's in its accent; underlined when
+// behind dark bold digits, like today's in its accent; underlined when
 // there is no colour.
 func selectedStyle(color bool) lipgloss.Style {
 	if !color {
 		return lipgloss.NewStyle().Underline(true).Bold(true)
 	}
-	return lipgloss.NewStyle().Background(cursorColor).Foreground(lipgloss.Color("15")).Bold(true)
+	return lipgloss.NewStyle().Background(cursorColor).Foreground(lipgloss.Color("0")).Bold(true)
 }
 
 // isSelected reports whether d is the date under the cursor.
