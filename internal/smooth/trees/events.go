@@ -53,12 +53,11 @@ var (
 		{R: 110, G: 160, B: 235},
 	}
 	starCol = scene.RGB{R: 250, G: 220, B: 120}
-	// Halloween: the pumpkin, its stem, the light inside, the cobweb, the
-	// bat and the lamp.
+	// Halloween: the pumpkin, its stem, the light inside, the bat (and
+	// spiders) and the lamp.
 	pumpkinCol = scene.RGB{R: 215, G: 120, B: 40}
 	stemCol    = scene.RGB{R: 95, G: 125, B: 60}
 	lanternCol = scene.RGB{R: 255, G: 190, B: 80}
-	webCol     = scene.RGB{R: 165, G: 165, B: 175}
 	batCol     = scene.RGB{R: 135, G: 120, B: 150}
 	eerieGlow  = scene.RGB{R: 170, G: 225, B: 140}
 	// Birthday: balloons, string and cake.
@@ -191,55 +190,82 @@ func (s *Scene) drawLights(t tree, at func(x, y float64) (float64, float64)) {
 	}
 }
 
-// drawTreeEvent decorates tree t for the event: lights at Christmas and
-// New Year, a cobweb at Halloween.
+// drawTreeEvent decorates the i-th tree t for the event: lights at
+// Christmas and New Year, dangling spiders at Halloween.
 func (s *Scene) drawTreeEvent(i int, t tree, at func(x, y float64) (float64, float64)) {
 	s.drawLights(t, at)
-	if i == 0 && s.celebrating(events.Halloween) {
-		s.drawCobweb(t, at)
+	if s.celebrating(events.Halloween) {
+		s.drawSpiders(i, t, at)
 	}
 }
 
-// drawCobweb spins a web across the V where t's trunk first forks: a fan
-// of spokes from the fork between the two branches, and threads sagging
-// from spoke to spoke, unevenly spaced.
-func (s *Scene) drawCobweb(t tree, at func(x, y float64) (float64, float64)) {
-	trunk := t.limbs[0]
-	// The branches leaving the fork bound the fan.
-	lo, hi := math.Inf(1), math.Inf(-1)
-	for _, l := range t.limbs[1:] {
-		if math.Hypot(l.x0-trunk.x1, l.y0-trunk.y1) > 0.5 {
-			continue
-		}
-		a := math.Atan2(l.y1-l.y0, l.x1-l.x0)
-		lo, hi = min(lo, a), max(hi, a)
-	}
-	if hi-lo < 0.3 {
+// Spiders: how many hang from each tree (left, right), how far below
+// their twig they hang on average and how far they climb and drop.
+var spidersPerTree = []int{2, 1}
+
+const (
+	spiderDrop  = 14.0 // dots below the twig, on average
+	spiderReach = 8.0  // dots up and down from there
+)
+
+var silkCol = scene.RGB{R: 120, G: 120, B: 130}
+
+// drawSpiders hangs spiders on silk from t's lowest twigs (the i-th tree),
+// each slowly letting itself down and climbing back on its own beat and
+// swinging a little with the wind.
+func (s *Scene) drawSpiders(i int, t tree, at func(x, y float64) (float64, float64)) {
+	if i >= len(spidersPerTree) {
 		return
 	}
-	// Keep the spokes a little inside the branches.
-	lo, hi = lo+0.12, hi-0.12
-	r := max(12, t.height*0.25)
-	const spokes = 4
-	angle := func(k int) float64 { return lo + (hi-lo)*float64(k)/(spokes-1) }
-	thread := scale(webCol, 0.8)
-	for k := range spokes {
-		a := angle(k)
-		for d := 1.0; d <= r; d++ {
-			x, y := at(trunk.x1+d*math.Cos(a), trunk.y1+d*math.Sin(a))
-			s.dot(x, y, webCol)
-		}
+	n := spidersPerTree[i]
+	minX, maxX := 0.0, 0.0
+	for _, tp := range t.tips {
+		minX, maxX = min(minX, tp.x), max(maxX, tp.x)
 	}
-	for i, f := range []float64{0.35, 0.65, 0.95} {
-		for k := 0; k+1 < spokes; k++ {
-			// Each thread hangs a little toward the fork between spokes,
-			// and no two rings are quite evenly spaced.
-			rr := r * (f + 0.04*(hash(t.seed, i, k)-0.5))
-			for u := 0.0; u <= 1; u += 0.1 {
-				a := angle(k) + (angle(k+1)-angle(k))*u
-				d := rr * (1 - 0.18*4*u*(1-u))
-				x, y := at(trunk.x1+d*math.Cos(a), trunk.y1+d*math.Sin(a))
-				s.dot(x, y, thread)
+	wind := s.wind() / gustPush
+	for k := range n {
+		// The lowest twig in the k-th slice across the crown.
+		lo := minX + (maxX-minX)*float64(k)/float64(n)
+		hi := minX + (maxX-minX)*float64(k+1)/float64(n)
+		var twig *tip
+		for j := range t.tips {
+			tp := &t.tips[j]
+			if tp.x >= lo && tp.x <= hi && (twig == nil || tp.y < twig.y) {
+				twig = tp
+			}
+		}
+		if twig == nil {
+			continue
+		}
+		seed := t.seed + k*7
+		period := 8 + 4*hash(seed, 1, 9)
+		phase := hash(seed, 2, 9) * 2 * math.Pi
+		drop := spiderDrop + spiderReach*math.Sin(2*math.Pi*s.t/period+phase)
+		ax, ay := at(twig.x, twig.y-twig.r*0.5)
+		swing := 1.5*math.Sin(s.t*0.9+phase) + 3*wind
+		sx, sy := ax+swing, ay+drop
+		for d := 0.0; d < drop; d++ {
+			u := d / drop
+			s.dot(ax+swing*u, ay+d, silkCol)
+		}
+		// The body, and four legs a side that twitch as it climbs.
+		twitch := 0.0
+		if math.Cos(2*math.Pi*s.t/period+phase) > 0 && math.Sin(s.t*12) > 0 {
+			twitch = 1
+		}
+		for _, p := range [][2]float64{{0, 0}, {1, 0}, {0, 1}, {1, 1}, {0, 2}, {1, 2}} {
+			s.dot(sx+p[0]-0.5, sy+p[1], batCol)
+		}
+		// Legs splay out from the body's sides, alternate ones reaching
+		// further and lifting as it climbs.
+		for _, side := range []float64{-1, 1} {
+			for leg := range 4 {
+				reach := 1.5 + float64(leg%2)
+				ly := sy - 0.5 + float64(leg)*0.8
+				if leg%2 == 1 {
+					ly -= twitch
+				}
+				s.dot(sx+side*reach, ly, batCol)
 			}
 		}
 	}

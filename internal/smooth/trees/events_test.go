@@ -56,7 +56,7 @@ func TestEvents_EachCelebratedEventShows(t *testing.T) {
 		{events.Onam, pookalam},
 		{events.Christmas, append([]scene.RGB{starCol}, fairyCols...)},
 		{events.Birthday, balloonCols},
-		{events.Halloween, []scene.RGB{webCol, stemCol}},
+		{events.Halloween, []scene.RGB{silkCol, stemCol}},
 	} {
 		now := during(t, tc.k, bday)
 		s := New(120, 36, rand.New(rand.NewPCG(1, 2)))
