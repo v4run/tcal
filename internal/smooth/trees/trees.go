@@ -625,7 +625,7 @@ func (s *Scene) render() {
 	defer func() {
 		s.birdCells = nil
 		for _, p := range bird {
-			s.dot(p.x, p.y, birdCol)
+			s.dot(p.x, p.y, s.birdColor())
 		}
 	}()
 	if s.w == 0 || s.h == 0 {
@@ -639,7 +639,7 @@ func (s *Scene) render() {
 		s.canvas.Dot(float64(x)/2, (ground+1)/4, scale(lk.ground, 0.8))
 	}
 
-	for _, t := range s.trees {
+	for i, t := range s.trees {
 		at := s.placer(t, ground)
 
 		for _, l := range t.limbs {
@@ -652,7 +652,7 @@ func (s *Scene) render() {
 			}
 		}
 		if lk.bare {
-			s.drawLights(t, at)
+			s.drawTreeEvent(i, t, at)
 			continue
 		}
 		for _, tp := range t.tips {
@@ -679,7 +679,7 @@ func (s *Scene) render() {
 			}
 		}
 		// Lights go over the leaves.
-		s.drawLights(t, at)
+		s.drawTreeEvent(i, t, at)
 	}
 
 	for _, f := range s.flakes {

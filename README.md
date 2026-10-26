@@ -182,6 +182,7 @@ tcal --bg seasons --bg-time 2026-12-31T23:30   # New Year, near midnight
 | `trees` | Onam | a pookalam on the ground beside the bench; flower petals fall and lie in place of leaves |
 | `trees` | Christmas | strands of twinkling lights hanging from the crowns, a string of lights swagged from tree to lamp post to tree below the calendar, and a star atop each tree |
 | `trees` | New Year | fireworks in the sky above the calendar (or above each tree), with the Christmas lights still up |
+| `trees` | Halloween | a jack-o'-lantern by the bench with candlelight flickering on the ground, a cobweb in a tree's fork, the bird turned bat — flitting fast and hanging upside down in the trees — and a greenish lamp |
 | `trees` | Birthday | balloons tied to the bench and a cake with a candle on the seat |
 | `coast` | New Year | fireworks over the sea, reflected in the water, busiest around midnight |
 

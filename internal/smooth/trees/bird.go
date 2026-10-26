@@ -1,6 +1,10 @@
 package trees
 
-import "math"
+import (
+	"math"
+
+	"github.com/v4run/tcal/internal/events"
+)
 
 // Where the bird can perch.
 const (
@@ -71,6 +75,14 @@ func (s *Scene) spots() []spot {
 		snow = 1
 	}
 	var out []spot
+	if s.celebrating(events.Halloween) {
+		// The bat hangs under a twig's leaves, and nowhere else.
+		for _, t := range s.trees {
+			tp := t.tips[s.rng.IntN(len(t.tips))]
+			out = append(out, spot{pt{t.baseX + tp.x, ground - tp.y + tp.r*0.5}, perchCrown})
+		}
+		return out
+	}
 	for _, t := range s.trees {
 		tp := t.tips[s.rng.IntN(len(t.tips))]
 		y := ground - tp.y
@@ -108,7 +120,11 @@ func (s *Scene) stepBird(sec float64) {
 	b := s.bird
 	if len(b.path) > 0 {
 		b.flap += sec
-		b.along += birdSpeed * sec
+		speed := birdSpeed
+		if s.celebrating(events.Halloween) {
+			speed *= batSpeedUp
+		}
+		b.along += speed * sec
 		i := int(b.along)
 		if i >= len(b.path)-1 {
 			last := b.path[len(b.path)-1]
@@ -288,6 +304,9 @@ func (s *Scene) birdDots() []pt {
 		return nil
 	}
 	d := b.dir
+	if s.celebrating(events.Halloween) {
+		return s.batDots()
+	}
 	if len(b.path) > 0 {
 		wing := -1.0
 		if math.Sin(b.flap*14) < 0 {
@@ -310,6 +329,33 @@ func (s *Scene) birdDots() []pt {
 		{b.x - d, b.y - 1}, {b.x, b.y - 1}, {b.x + d, b.y - 1},
 		{b.x - 2*d, b.y - 2},
 		head,
+	}
+}
+
+// batSpeedUp is how much faster the bat flies than the bird.
+const batSpeedUp = 1.4
+
+// batDots is the bird as a bat: in flight, jagged wings beating fast with
+// a flutter up and down; at rest, hanging upside down from (x, y).
+func (s *Scene) batDots() []pt {
+	b := s.bird
+	if len(b.path) > 0 {
+		y := b.y - 1 + 1.5*math.Sin(b.flap*9)
+		up := -1.0
+		if math.Sin(b.flap*22) < 0 {
+			up = 1
+		}
+		return []pt{
+			{b.x, y},
+			{b.x - 1, y + up}, {b.x + 1, y + up},
+			{b.x - 2, y}, {b.x + 2, y},
+			{b.x - 3, y + up}, {b.x + 3, y + up},
+		}
+	}
+	return []pt{
+		{b.x, b.y},
+		{b.x - 1, b.y + 1}, {b.x, b.y + 1}, {b.x + 1, b.y + 1},
+		{b.x, b.y + 2},
 	}
 }
 
