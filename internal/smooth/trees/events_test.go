@@ -56,6 +56,7 @@ func TestEvents_EachCelebratedEventShows(t *testing.T) {
 		{events.Onam, pookalam},
 		{events.Christmas, append([]scene.RGB{starCol}, fairyCols...)},
 		{events.Birthday, balloonCols},
+		{events.Halloween, []scene.RGB{silkCol, stemCol}},
 	} {
 		now := during(t, tc.k, bday)
 		s := New(120, 36, rand.New(rand.NewPCG(1, 2)))
@@ -76,10 +77,10 @@ func TestEvents_EachCelebratedEventShows(t *testing.T) {
 func TestEvents_OthersAreIgnored(t *testing.T) {
 	s := New(120, 36, rand.New(rand.NewPCG(1, 2)))
 	s.EnableEvents(nil)
-	now := during(t, events.Halloween, nil)
+	now := during(t, events.Holi, nil)
 	s.SetTime(now, now)
 	if _, ok := s.Event(); ok {
-		t.Error("trees has nothing for Halloween; it should not report it")
+		t.Error("trees has nothing for Holi; it should not report it")
 	}
 }
 
@@ -132,5 +133,30 @@ func TestEvents_NewYearFireworksInTheSky(t *testing.T) {
 				t.Errorf("%s: fireworks start inside the calendar at %d,%d", tc.desc, f.x0, f.y0)
 			}
 		}
+	}
+}
+
+func TestEvents_HalloweenBatHangsInTheTrees(t *testing.T) {
+	now := during(t, events.Halloween, nil)
+	s := New(120, 36, rand.New(rand.NewPCG(1, 2)))
+	s.EnableEvents(nil)
+	s.SetTime(now, now)
+	s.Glyph(0, 0, scene.Box{X0: 34, X1: 86, Y0: 4, Y1: 22})
+	if got := s.glow(); got != eerieGlow {
+		t.Errorf("lamp glow %v, want the eerie green", got)
+	}
+	for range 30 * 120 {
+		s.Step(33 * time.Millisecond)
+		if b := s.bird; b != nil && len(b.path) == 0 && b.kind != perchCrown {
+			t.Fatalf("the bat landed on a %d, want only the trees", b.kind)
+		}
+	}
+	for _, sp := range s.spots() {
+		if sp.kind != perchCrown {
+			t.Fatalf("Halloween offers a perch of kind %d", sp.kind)
+		}
+	}
+	if s.bird == nil || s.birdColor() != batCol {
+		t.Error("want a bat")
 	}
 }

@@ -13,7 +13,7 @@ import (
 // Celebrates reports whether the scene has a way to mark the event.
 func Celebrates(k events.Kind) bool {
 	switch k {
-	case events.Diwali, events.Onam, events.Christmas, events.Birthday, events.NewYear:
+	case events.Diwali, events.Onam, events.Christmas, events.Birthday, events.NewYear, events.Halloween:
 		return true
 	}
 	return false
@@ -53,6 +53,13 @@ var (
 		{R: 110, G: 160, B: 235},
 	}
 	starCol = scene.RGB{R: 250, G: 220, B: 120}
+	// Halloween: the pumpkin, its stem, the light inside, the bat (and
+	// spiders) and the lamp.
+	pumpkinCol = scene.RGB{R: 215, G: 120, B: 40}
+	stemCol    = scene.RGB{R: 95, G: 125, B: 60}
+	lanternCol = scene.RGB{R: 255, G: 190, B: 80}
+	batCol     = scene.RGB{R: 135, G: 120, B: 150}
+	eerieGlow  = scene.RGB{R: 170, G: 225, B: 140}
 	// Birthday: balloons, string and cake.
 	balloonCols = []scene.RGB{{R: 225, G: 85, B: 85}, {R: 95, G: 150, B: 225}, {R: 235, G: 200, B: 80}}
 	stringCol   = scene.RGB{R: 150, G: 150, B: 155}
@@ -73,12 +80,23 @@ func (s *Scene) look() look {
 	return lk
 }
 
-// glow is the lamp's colour: warmer at Diwali.
+// glow is the lamp's colour: warmer at Diwali, eerie green at Halloween.
 func (s *Scene) glow() scene.RGB {
-	if s.celebrating(events.Diwali) {
+	switch {
+	case s.celebrating(events.Diwali):
 		return warmGlow
+	case s.celebrating(events.Halloween):
+		return eerieGlow
 	}
 	return glowCol
+}
+
+// birdColor is the bird's colour, or the bat's at Halloween.
+func (s *Scene) birdColor() scene.RGB {
+	if s.celebrating(events.Halloween) {
+		return batCol
+	}
+	return birdCol
 }
 
 // placer maps a point of tree t (dots from its foot, y up) to the screen,
@@ -170,6 +188,139 @@ func (s *Scene) drawLights(t tree, at func(x, y float64) (float64, float64)) {
 	for _, d := range [][2]float64{{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1}} {
 		s.dot(x+d[0], y+d[1], starCol)
 	}
+}
+
+// drawTreeEvent decorates the i-th tree t for the event: lights at
+// Christmas and New Year, dangling spiders at Halloween.
+func (s *Scene) drawTreeEvent(i int, t tree, at func(x, y float64) (float64, float64)) {
+	s.drawLights(t, at)
+	if s.celebrating(events.Halloween) {
+		s.drawSpiders(i, t, at)
+	}
+}
+
+// Spiders: how many hang from each tree (left, right), how far below
+// their twig they hang on average and how far they climb and drop.
+var spidersPerTree = []int{2, 1}
+
+const (
+	spiderDrop  = 14.0 // dots below the twig, on average
+	spiderReach = 8.0  // dots up and down from there
+)
+
+var silkCol = scene.RGB{R: 120, G: 120, B: 130}
+
+// drawSpiders hangs spiders on silk from t's lowest twigs (the i-th tree),
+// each slowly letting itself down and climbing back on its own beat and
+// swinging a little with the wind.
+func (s *Scene) drawSpiders(i int, t tree, at func(x, y float64) (float64, float64)) {
+	if i >= len(spidersPerTree) {
+		return
+	}
+	n := spidersPerTree[i]
+	minX, maxX := 0.0, 0.0
+	for _, tp := range t.tips {
+		minX, maxX = min(minX, tp.x), max(maxX, tp.x)
+	}
+	wind := s.wind() / gustPush
+	for k := range n {
+		// The lowest twig in the k-th slice across the crown.
+		lo := minX + (maxX-minX)*float64(k)/float64(n)
+		hi := minX + (maxX-minX)*float64(k+1)/float64(n)
+		var twig *tip
+		for j := range t.tips {
+			tp := &t.tips[j]
+			if tp.x >= lo && tp.x <= hi && (twig == nil || tp.y < twig.y) {
+				twig = tp
+			}
+		}
+		if twig == nil {
+			continue
+		}
+		seed := t.seed + k*7
+		period := 8 + 4*hash(seed, 1, 9)
+		phase := hash(seed, 2, 9) * 2 * math.Pi
+		drop := spiderDrop + spiderReach*math.Sin(2*math.Pi*s.t/period+phase)
+		ax, ay := at(twig.x, twig.y-twig.r*0.5)
+		swing := 1.5*math.Sin(s.t*0.9+phase) + 3*wind
+		sx, sy := ax+swing, ay+drop
+		for d := 0.0; d < drop; d++ {
+			u := d / drop
+			s.dot(ax+swing*u, ay+d, silkCol)
+		}
+		// The body, and four legs a side that twitch as it climbs.
+		twitch := 0.0
+		if math.Cos(2*math.Pi*s.t/period+phase) > 0 && math.Sin(s.t*12) > 0 {
+			twitch = 1
+		}
+		for _, p := range [][2]float64{{0, 0}, {1, 0}, {0, 1}, {1, 1}, {0, 2}, {1, 2}} {
+			s.dot(sx+p[0]-0.5, sy+p[1], batCol)
+		}
+		// Legs splay out from the body's sides, alternate ones reaching
+		// further and lifting as it climbs.
+		for _, side := range []float64{-1, 1} {
+			for leg := range 4 {
+				reach := 1.5 + float64(leg%2)
+				ly := sy - 0.5 + float64(leg)*0.8
+				if leg%2 == 1 {
+					ly -= twitch
+				}
+				s.dot(sx+side*reach, ly, batCol)
+			}
+		}
+	}
+}
+
+// drawPumpkin sets a jack-o'-lantern on the ground left of the bench (or
+// beside the first tree without one): a round, ribbed orange body with a
+// stem, its face carved as gaps, and candlelight flickering on the ground
+// around it.
+func (s *Scene) drawPumpkin(ground float64) {
+	x := 0.0
+	if bx, _, bench, _, _, _ := s.park(); bench {
+		x = bx - 12
+	} else if len(s.trees) > 0 {
+		x = s.trees[0].baseX + 12
+	} else {
+		return
+	}
+	solid := s.solid
+	s.solid = true // the bat may land in its cells, not hide it
+	defer func() { s.solid = solid }()
+	k := 0.75 + 0.25*math.Sin(s.t*7)*math.Sin(s.t*3.1+1)
+	// Light spilling on the ground either side.
+	for dx := -10.0; dx <= 10; dx++ {
+		s.dot(x+dx, ground+1, scale(lanternCol, k*(1-math.Abs(dx)/11)*0.8))
+	}
+	// A round body 11 dots wide and 9 tall, sitting on the ground.
+	const rx, ry = 5.5, 4.5
+	cy := ground - ry
+	face := map[[2]int]bool{
+		// triangle eyes
+		{-3, -2}: true, {-2, -2}: true, {-2, -3}: true,
+		{2, -2}: true, {3, -2}: true, {2, -3}: true,
+		// a jagged grin
+		{-3, 1}: true, {-2, 2}: true, {-1, 1}: true, {0, 2}: true, {1, 1}: true, {2, 2}: true, {3, 1}: true,
+		{-2, 1}: true, {0, 1}: true, {2, 1}: true,
+	}
+	dark := scale(pumpkinCol, 0.7)
+	for dy := -ry; dy <= ry; dy++ {
+		for dx := -rx; dx <= rx; dx++ {
+			if (dx*dx)/(rx*rx)+(dy*dy)/(ry*ry) > 1 {
+				continue
+			}
+			if face[[2]int{int(math.Round(dx)), int(math.Round(dy))}] {
+				continue
+			}
+			col := scale(pumpkinCol, 0.85+0.15*k)
+			if int(math.Abs(math.Round(dx)))%3 == 2 {
+				col = dark // the ribs
+			}
+			s.dot(x+dx, cy+dy, col)
+		}
+	}
+	s.dot(x, cy-ry-1, stemCol)
+	s.dot(x+1, cy-ry-2, stemCol)
 }
 
 // drawFestoon strings lights across the park below the calendar: from the
@@ -272,6 +423,8 @@ func (s *Scene) drawEvent(ground float64) {
 		s.drawPookalam(ground)
 	case s.celebrating(events.Birthday):
 		s.drawBirthday(ground)
+	case s.celebrating(events.Halloween):
+		s.drawPumpkin(ground)
 	case s.celebrating(events.NewYear):
 		s.drawFireworks()
 		s.drawFestoon(ground)
