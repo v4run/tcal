@@ -67,15 +67,18 @@ func Frame(state State, opts Options) string {
 	startTime := state.Anchor.AddDate(y-state.Anchor.Year(), m-int(state.Anchor.Month()), 0)
 	monthData := calendar.BuildMonths(startTime, months, opts.WeekStart)
 
+	opts.selected = state.Selected
+	foot := selectedLine(state, opts)
+
 	var block string
 	min := minWidthFor(state.Layout, months)
 	if state.Layout == LayoutGrid {
 		// The year view is an overview: it always uses the classic look.
 		opts.Look = LookClassic
-		block = gridBlock(state, opts, monthData)
+		block = gridBlock(state, opts, monthData, foot)
 	} else {
 		var fits bool
-		block, fits = horizontalBlock(state, opts, months, monthData)
+		block, fits = horizontalBlock(state, opts, months, monthData, foot)
 		if fits {
 			min = 0
 		} else {
@@ -110,9 +113,9 @@ func header(state State, opts Options) string {
 // screen. When none fits under a tall clock, it tries again with the
 // one-line clock; when still none fits, or the screen size is unknown, it
 // uses defaultGridCols under the chosen clock.
-func gridBlock(state State, opts Options, monthData []calendar.Month) string {
+func gridBlock(state State, opts Options, monthData []calendar.Month, foot string) string {
 	build := func(o Options, cols int) string {
-		return header(state, o) + "\n\n" + RenderGrid(monthData, state.Today, cols, o)
+		return withFoot(header(state, o)+"\n\n"+RenderGrid(monthData, state.Today, cols, o), foot)
 	}
 	if state.Width <= 0 {
 		return build(opts, defaultGridCols)

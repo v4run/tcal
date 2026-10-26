@@ -34,7 +34,10 @@ tcal --print | lpr
 | j / ↓           | Previous year                   |
 | k / ↑           | Next year                       |
 | 1 / 2           | Layout: horizontal / grid                    |
-| t               | Jump to today                   |
+| H / L (Shift-← / →) | Date cursor: previous / next day |
+| K / J (Shift-↑ / ↓) | Date cursor: a week back / on  |
+| t               | Jump to today (moves the cursor there when it is out) |
+| Esc             | Put the date cursor away        |
 | [ / ]           | Background behind the calendar: less / more (see `--bg-behind`) |
 | q / Ctrl-C      | Quit                            |
 
@@ -100,6 +103,10 @@ tcal --bg hourglass --bg-time 10:55         # nearly full hourglass
 ```
 
 `seasons` follows the month on screen — page with `h`/`l` to change the season.
+
+## Date cursor
+
+Press `H`/`L` (a day) or `K`/`J` (a week) to bring out a cursor on today and move it. The month follows it, `h`/`l`/`j`/`k` page it along by months and years, and a line under the calendar describes the date: `Sun 8 Nov 2026 · in 13 days · week 45 · Diwali`. Backgrounds follow the cursor too, so landing on an event's date shows its scene, and `sky` shows that day. `t` brings the cursor back to today and `Esc` puts it away.
 
 ## Grid layout
 
@@ -257,6 +264,7 @@ After any change to layout/centering code, run through:
 - [ ] `tcal --bg aquarium` vs `tcal --bg aquarium --bg-color=false` — tinted vs plain dim; `NO_COLOR=1` shows no escapes.
 - [ ] `tcal --bg sky --bg-time 22:30` — night sky and moon, while the calendar header shows the real time.
 - [ ] `tcal --bg-style smooth --bg rain` — braille drizzle, smooth motion.
+- [ ] `tcal --bg trees --bg-style smooth`, then `J` twice from late October — the cursor walks into November, the line names Diwali and diyas appear; `Esc` takes them away.
 - [ ] `tcal --look thin --months 1` — thin clock with a seconds bar over this month in big day numbers; shrink the terminal and it falls back to classic.
 - [ ] `tcal --look thin` at 120 columns — thin October between small, dim September and November; widen past 151 for three thin months, narrow below 95 for October alone.
 - [ ] `NO_COLOR=1 tcal --look thin --months 1` — today in corner brackets, no escapes.

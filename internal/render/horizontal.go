@@ -23,10 +23,11 @@ const neighbourGutter = "   "
 //  2. the months in the classic look, then fewer of them (odd counts, so
 //     the current month stays in the middle), down to one.
 //
-// Before each step down, a tall clock is tried as one line. It reports
+// Every block carries foot, the selected date's line, under it. Before
+// each step down, a tall clock is tried as one line. It reports
 // false, with the first classic arrangement, when nothing fits. With the
 // screen size unknown, the first step is taken as it is.
-func horizontalBlock(state State, opts Options, months int, data []calendar.Month) (string, bool) {
+func horizontalBlock(state State, opts Options, months int, data []calendar.Month, foot string) (string, bool) {
 	type step func(compact bool) string
 	var steps []step
 	if opts.Look == LookThin {
@@ -66,19 +67,19 @@ func horizontalBlock(state State, opts Options, months int, data []calendar.Mont
 	}
 
 	if state.Width <= 0 {
-		return steps[0](false), true
+		return withFoot(steps[0](false), foot), true
 	}
 	for _, st := range steps {
 		for _, compact := range []bool{false, true} {
 			if compact && !opts.WithClock {
 				continue
 			}
-			if b := st(compact); fits(b, state) {
+			if b := withFoot(st(compact), foot); fits(b, state) {
 				return b, true
 			}
 		}
 	}
-	return first(false), false
+	return withFoot(first(false), foot), false
 }
 
 // fits reports whether block fits the screen.

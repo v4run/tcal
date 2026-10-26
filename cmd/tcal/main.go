@@ -284,6 +284,7 @@ func configure(args []string, stderr io.Writer, now time.Time) (runConfig, error
 	if opts.Neighbors, err = parseNeighbors(*neighbors); err != nil {
 		return runConfig{}, err
 	}
+	opts.Birthday = bgOpts.Birthday
 
 	return runConfig{
 		state:    state,
