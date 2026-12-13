@@ -222,3 +222,51 @@ func exportMatchesTerminal(t *testing.T, c *Canvas, m Mask) {
 		}
 	}
 }
+
+// TestCanvas_DrawComposites checks that drawing one canvas onto another
+// gives the same pixels as painting its shapes there directly, onto a clear
+// canvas and over what is already there.
+func TestCanvas_DrawComposites(t *testing.T) {
+	red := scene.RGB{R: 255}
+	var layer Canvas
+	layer.Reset(10, 5, 8, 16)
+	layer.Disc(20, 30, 9, red, 0.8)
+	layer.Line(0, 70, 79, 60, 2, white, 0.5)
+
+	for _, under := range []bool{false, true} {
+		direct, drawn := newCanvas(), newCanvas()
+		if under {
+			direct.Disc(30, 30, 12, white, 0.6)
+			drawn.Disc(30, 30, 12, white, 0.6)
+		}
+		direct.Disc(20, 30, 9, red, 0.8)
+		direct.Line(0, 70, 79, 60, 2, white, 0.5)
+		drawn.Draw(&layer)
+		a, b := direct.Export(nil, Mask{}), drawn.Export(nil, Mask{})
+		for i := range a {
+			if d := int(a[i]) - int(b[i]); d < -1 || d > 1 {
+				t.Fatalf("under=%v: byte %d is %d drawn, %d direct", under, i, b[i], a[i])
+			}
+		}
+	}
+
+	// A canvas of another size is ignored.
+	var small Canvas
+	small.Reset(2, 2, 8, 16)
+	small.Disc(4, 4, 3, red, 1)
+	c := newCanvas()
+	c.Draw(&small)
+	if n := lit(c.Export(nil, Mask{})); n != 0 {
+		t.Fatalf("%d pixels lit from a canvas of another size", n)
+	}
+}
+
+func lit(img []byte) int {
+	n := 0
+	for i := 3; i < len(img); i += 4 {
+		if img[i] > 0 {
+			n++
+		}
+	}
+	return n
+}

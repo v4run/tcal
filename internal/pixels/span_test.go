@@ -89,6 +89,35 @@ func TestCanvas_PolygonMatchesReference(t *testing.T) {
 	}
 }
 
+// TestCanvas_PolygonSlabsMatchReference is the reference check on the
+// shapes the strips' scenes fill most: slabs with sides on whole pixels,
+// some only a pixel wide, whose pixels mostly lie half a pixel or more from
+// every edge.
+func TestCanvas_PolygonSlabsMatchReference(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	got, want := newCanvas(), newCanvas()
+	for range 2000 {
+		x0 := float64(rng.IntN(90) - 5)
+		x1 := x0 + float64(1+rng.IntN(8))
+		t0, t1 := rng.Float64()*100-10, rng.Float64()*100-10
+		h := rng.Float64() * 25
+		pts := [][2]float64{{x0, t0}, {x1, t1}, {x1, t1 + h}, {x0, t0 + h}}
+		got.Polygon(pts, white, 0.3)
+		refPolygon(want, pts, white, 0.3)
+	}
+	if !slices.Equal(got.pix, want.pix) {
+		t.Fatal("Polygon differs from the bounding-box reference on slabs")
+	}
+}
+
+func BenchmarkCanvas_PolygonSlab(b *testing.B) {
+	c := newCanvas()
+	pts := [][2]float64{{20, 10.3}, {24, 11.7}, {24, 40.2}, {20, 38.9}}
+	for b.Loop() {
+		c.Polygon(pts, white, 0.5)
+	}
+}
+
 func TestCanvas_ClearAfterDrawing(t *testing.T) {
 	c := newCanvas()
 	c.Line(-5, 10, 90, 70, 3, white, 1)

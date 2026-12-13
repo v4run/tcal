@@ -30,6 +30,11 @@ type Canvas struct {
 	// mrow is Export's scratch row for pixel rows that straddle two cell
 	// rows.
 	mrow []float32
+	// near and cross are Polygon's scratch lists, for one row, of the
+	// ranges of pixels within half a pixel of an edge and of the x where
+	// the row crosses each edge.
+	near  []nearRange
+	cross []float64
 }
 
 // Mask is a per-cell opacity multiplier, row-major. A nil A means 1 everywhere.
@@ -112,6 +117,36 @@ func (c *Canvas) Clear() {
 		if hi := c.hi[y]; lo < hi {
 			clear(c.pix[(y*c.w+lo)*4 : (y*c.w+hi)*4])
 			c.lo[y], c.hi[y] = c.w, 0
+		}
+	}
+}
+
+// Draw composites src over c, as if src's shapes had been painted onto c
+// directly. A scene keeps layers that seldom change in a canvas of its own
+// and draws it each frame. src must be the same size as c; otherwise Draw
+// does nothing.
+func (c *Canvas) Draw(src *Canvas) {
+	if src.w != c.w || src.h != c.h {
+		return
+	}
+	for y, lo := range src.lo {
+		hi := src.hi[y]
+		if lo >= hi {
+			continue
+		}
+		c.mark(y, lo, hi)
+		s := src.pix[(y*c.w+lo)*4 : (y*c.w+hi)*4]
+		d := c.pix[(y*c.w+lo)*4 : (y*c.w+hi)*4]
+		for i := 0; i < len(s); i += 4 {
+			sp, dp := s[i:i+4:i+4], d[i:i+4:i+4]
+			if sp[3] <= 0 {
+				continue
+			}
+			inv := 1 - sp[3]
+			dp[0] = sp[0] + dp[0]*inv
+			dp[1] = sp[1] + dp[1]*inv
+			dp[2] = sp[2] + dp[2]*inv
+			dp[3] = sp[3] + dp[3]*inv
 		}
 	}
 }
@@ -345,16 +380,43 @@ func (c *Canvas) Polygon(pts [][2]float64, col scene.RGB, a float64) {
 		}
 		xs, xe := rowSpan(lo, hi, ix0, ix1)
 		c.mark(y, xs, xe)
+		// A pixel whose centre is half a pixel or more from every edge is
+		// covered wholly or not at all, so only those nearer need their
+		// distance measured: within an edge's part in the band around py,
+		// widened by half a pixel and a little to spare, or, for a vertical
+		// edge, less than half a pixel from it, measured as segDist does.
+		// Where the row crosses each edge is worked out once, by the same
+		// sum the per-pixel test made.
+		const spare = 0.5 + 1e-6
+		c.near, c.cross = c.near[:0], c.cross[:0]
+		for i, p := range pts {
+			q := pts[(i+1)%n]
+			if s0, s1, ok := bandX(p, q, py-spare, py+spare); ok {
+				if p[0] == q[0] {
+					c.near = append(c.near, nearRange{x: p[0], vertical: true})
+				} else {
+					c.near = append(c.near, nearRange{lo: s0 - spare, hi: s1 + spare})
+				}
+			}
+			if (p[1] > py) != (q[1] > py) {
+				c.cross = append(c.cross, p[0]+(py-p[1])*(q[0]-p[0])/(q[1]-p[1]))
+			}
+		}
 		for x := xs; x < xe; x++ {
 			px := float64(x) + 0.5
-			dist, inside := math.Inf(1), false
-			for i, p := range pts {
-				q := pts[(i+1)%n]
-				if d := segDist(px, py, p[0], p[1], q[0], q[1]); d < dist {
-					dist = d
-				}
-				if (p[1] > py) != (q[1] > py) && px < p[0]+(py-p[1])*(q[0]-p[0])/(q[1]-p[1]) {
+			inside := false
+			for _, xc := range c.cross {
+				if px < xc {
 					inside = !inside
+				}
+			}
+			dist := math.Inf(1)
+			if c.isNear(px) {
+				for i, p := range pts {
+					q := pts[(i+1)%n]
+					if d := segDist(px, py, p[0], p[1], q[0], q[1]); d < dist {
+						dist = d
+					}
 				}
 			}
 			if !inside {
@@ -365,6 +427,29 @@ func (c *Canvas) Polygon(pts [][2]float64, col scene.RGB, a float64) {
 			}
 		}
 	}
+}
+
+// nearRange is where, in a row, pixel centres may lie within half a pixel
+// of one of a polygon's edges: (lo, hi), or for a vertical edge at x, less
+// than half a pixel from x.
+type nearRange struct {
+	lo, hi, x float64
+	vertical  bool
+}
+
+// isNear reports whether a pixel centre px in the current row lies in any
+// of Polygon's near ranges.
+func (c *Canvas) isNear(px float64) bool {
+	for _, r := range c.near {
+		if r.vertical {
+			if math.Abs(px-r.x) < 0.5 {
+				return true
+			}
+		} else if px > r.lo && px < r.hi {
+			return true
+		}
+	}
+	return false
 }
 
 // bandX returns the x range of the segment p–q's part with y in [y0, y1],
