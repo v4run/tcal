@@ -1,15 +1,17 @@
 // Package flow is the smooth flow-field scene: particles glide along a
 // smoothly varying, slowly changing vector field, each leaving a short
 // trail that fades toward dim.
+//
+// The simulation lives in sim/flow; this package draws it in braille dots.
 package flow
 
 import (
-	"math"
 	"math/rand/v2"
 	"time"
 
 	"github.com/v4run/tcal/internal/dots"
 	"github.com/v4run/tcal/internal/scene"
+	flowsim "github.com/v4run/tcal/internal/sim/flow"
 )
 
 var (
@@ -18,62 +20,47 @@ var (
 	_ scene.TrueColored = (*Scene)(nil)
 )
 
-const (
-	step = 33 * time.Millisecond
-	// cellsPerParticle sets particle density; the count is clamped to
-	// [minParticles, maxParticles].
-	cellsPerParticle           = 300
-	minParticles, maxParticles = 6, 48
-	// speed is how far a particle moves per second, in columns
-	// (0.6 columns per 80 ms).
-	speed = 0.6 / 0.08
-	// aspect is the height of a terminal cell relative to its width.
-	aspect = 2.0
-	// fieldRate is how fast the field's time advances per second
-	// (0.008 per 80 ms).
-	fieldRate = 0.008 / 0.08
-	// Particle lifetimes in seconds (60-180 ticks of 80 ms).
-	minLife, maxLife = 60 * 0.08, 180 * 0.08
-	// trailLen is the number of fading trail dots behind a head, sampled
-	// every trailGap. At speed (7.5 columns/s) 160 ms puts consecutive
-	// points 1.2 columns apart, so each lands in its own cell and the fade
-	// shows instead of being overdrawn by the head.
-	trailLen = 3
-	trailGap = 160 * time.Millisecond
-)
+const step = flowsim.Step
 
 var (
-	particleCols = []scene.RGB{{R: 80, G: 190, B: 220}, {R: 80, G: 110, B: 230}}
+	particleCols = [flowsim.Hues]scene.RGB{{R: 80, G: 190, B: 220}, {R: 80, G: 110, B: 230}}
 	dimCol       = scene.RGB{R: 40, G: 45, B: 70}
 	// trailFade is how far toward dimCol each trail dot has faded.
-	trailFade = [trailLen]float64{0.35, 0.6, 0.8}
+	trailFade = [flowsim.TrailLen]float64{0.35, 0.6, 0.8}
 )
-
-type particle struct {
-	x, y  float64 // in cells
-	life  float64 // seconds left
-	hue   int     // index into particleCols, fixed for the particle slot
-	trail [trailLen][2]float64
-	n     int           // trail points recorded
-	since time.Duration // time since the last trail point
-}
 
 // Scene is a flow field filling the whole screen.
 type Scene struct {
-	rng    *rand.Rand
-	w, h   int
-	t      float64 // field time
-	ps     []particle
-	gap    time.Duration
-	field  func(x, y float64) float64 // field direction override (tests)
+	sim    *flowsim.Sim
+	own    bool // whether the scene steps and resizes its sim
 	canvas dots.Canvas
 }
 
 // New returns a w×h flow field that draws randomness from rng.
 func New(w, h int, rng *rand.Rand) *Scene {
-	s := &Scene{rng: rng, t: rng.Float64() * 100, gap: trailGap}
-	s.Resize(w, h)
+	s := &Scene{sim: flowsim.New(w, h, rng), own: true}
+	s.canvas.Reset(s.sim.Size())
+	s.render()
 	return s
+}
+
+// NewFrom returns a scene that draws sim. It does not step or resize sim:
+// whoever owns sim does, and calls Render after.
+func NewFrom(sim *flowsim.Sim) *Scene {
+	s := &Scene{sim: sim}
+	s.Render()
+	return s
+}
+
+// Sim is the simulation the scene draws.
+func (s *Scene) Sim() *flowsim.Sim { return s.sim }
+
+// Own makes a scene from NewFrom the owner of its sim: from then on its
+// Step and Resize step and resize the sim too, as a scene from New does.
+// Whoever owned the sim before must stop driving it.
+func (s *Scene) Own() {
+	s.own = true
+	s.Render()
 }
 
 // Interval is the delay between Ticks.
@@ -82,64 +69,30 @@ func (s *Scene) Interval() time.Duration { return step }
 // Tick advances one interval.
 func (s *Scene) Tick() { s.Step(step) }
 
-// Resize respawns the particles for a w×h screen.
+// Resize respawns the particles for a w×h screen. A scene from NewFrom
+// leaves resizing to the sim's owner and only redraws.
 func (s *Scene) Resize(w, h int) {
-	s.w, s.h = max(w, 0), max(h, 0)
-	s.canvas.Reset(s.w, s.h)
-	s.ps = s.ps[:0]
-	if s.w == 0 || s.h == 0 {
-		return
+	if s.own {
+		s.sim.Resize(w, h)
 	}
-	n := min(max(s.w*s.h/cellsPerParticle, minParticles), maxParticles)
-	for i := range n {
-		// Alternate hues by slot so colour never consumes randomness.
-		p := particle{hue: i % len(particleCols)}
-		s.spawn(&p)
-		p.life = 1 + s.rng.Float64()*(maxLife-1) // stagger respawns
-		s.ps = append(s.ps, p)
-	}
-	s.render()
+	s.Render()
 }
 
-func (s *Scene) spawn(p *particle) {
-	p.x = s.rng.Float64() * float64(s.w)
-	p.y = s.rng.Float64() * float64(s.h)
-	p.life = minLife + s.rng.Float64()*(maxLife-minLife)
-	p.n, p.since = 0, 0
-}
-
-// angle returns the field direction at (x, y), in radians. x is scaled by
-// aspect so the field's features are round on screen.
-func (s *Scene) angle(x, y float64) float64 {
-	if s.field != nil {
-		return s.field(x, y)
-	}
-	x /= aspect
-	t := s.t
-	v := math.Sin(x*0.09+t) + math.Cos(y*0.11-0.8*t) + 0.5*math.Sin((x-y)*0.05+0.5*t)
-	return v * math.Pi / 1.25
-}
-
-// Step advances the animation by dt.
+// Step advances the animation by dt. A scene from NewFrom leaves stepping to
+// the sim's owner and only redraws.
 func (s *Scene) Step(dt time.Duration) {
-	dt = max(dt, 0)
-	sec := dt.Seconds()
-	s.t += fieldRate * sec
-	for i := range s.ps {
-		p := &s.ps[i]
-		if p.since += dt; p.since >= s.gap {
-			p.since -= s.gap
-			copy(p.trail[1:], p.trail[:trailLen-1])
-			p.trail[0] = [2]float64{p.x, p.y}
-			p.n = min(p.n+1, trailLen)
-		}
-		a := s.angle(p.x, p.y)
-		p.x += math.Cos(a) * speed * sec
-		p.y += math.Sin(a) * speed * sec / aspect
-		p.life -= sec
-		if p.life <= 0 || p.x < 0 || p.y < 0 || p.x >= float64(s.w) || p.y >= float64(s.h) {
-			s.spawn(p)
-		}
+	if s.own {
+		s.sim.Step(dt)
+	}
+	s.Render()
+}
+
+// Render redraws the canvas from the sim as it is now, first resizing the
+// canvas if the sim's size has changed.
+func (s *Scene) Render() {
+	w, h := s.sim.Size()
+	if cw, ch := s.canvas.Size(); cw != w || ch != h {
+		s.canvas.Reset(w, h)
 	}
 	s.render()
 }
@@ -157,12 +110,12 @@ func mix(a, b scene.RGB, t float64) scene.RGB {
 
 func (s *Scene) render() {
 	s.canvas.Clear()
-	for _, p := range s.ps {
-		col := particleCols[p.hue%len(particleCols)]
+	for _, p := range s.sim.Particles() {
+		col := particleCols[p.Hue%len(particleCols)]
 		// Oldest first so the head wins a shared cell.
-		for i := p.n - 1; i >= 0; i-- {
-			s.canvas.Dot(p.trail[i][0], p.trail[i][1], mix(col, dimCol, trailFade[i]))
+		for i := p.N - 1; i >= 0; i-- {
+			s.canvas.Dot(p.Trail[i][0], p.Trail[i][1], mix(col, dimCol, trailFade[i]))
 		}
-		s.canvas.Dot(p.x, p.y, col)
+		s.canvas.Dot(p.X, p.Y, col)
 	}
 }
