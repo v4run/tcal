@@ -59,6 +59,18 @@ func TestPixel_ScenesClearOfBox(t *testing.T) {
 }
 
 func TestPixel_ScenesFrameCost(t *testing.T) {
+	frameCost(t, cell8x16)
+}
+
+// TestPixel_ScenesFrameCostTallCells is TestPixel_ScenesFrameCost on 15×38
+// cells, where the image is taller for the same pixels per cell.
+func TestPixel_ScenesFrameCostTallCells(t *testing.T) {
+	frameCost(t, cell15x38)
+}
+
+// frameCost checks every pixel scene paints a 200×60 frame at 8 pixels per
+// cell, on cells of the given size, in under 25ms on average.
+func frameCost(t *testing.T, cell func() (w, h float64)) {
 	if testing.Short() {
 		t.Skip("timing test")
 	}
@@ -68,7 +80,7 @@ func TestPixel_ScenesFrameCost(t *testing.T) {
 	const frames = 30
 	for _, name := range pixelScenes {
 		t.Run(name, func(t *testing.T) {
-			m, rec := pixelModelOf(name, 200, 60, localDay(time.April, 1), BackgroundOptions{}, PixelOptions{PPC: 8})
+			m, rec := pixelModelOf(name, 200, 60, localDay(time.April, 1), BackgroundOptions{}, PixelOptions{PPC: 8, CellSize: cell})
 			m = tickN(m, 1) // size the canvas and mask
 			start := time.Now()
 			tickN(m, frames)

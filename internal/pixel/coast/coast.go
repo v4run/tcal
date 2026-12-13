@@ -49,6 +49,21 @@ type Scene struct {
 	tops              []float64
 	pts               [][2]float64
 	glows             []eventart.Glow
+
+	// ground is the dry sand, its grains and the sea floor, which only
+	// change with the canvas, the cell size or the layout: painted once
+	// for groundKey and drawn each frame.
+	ground    pixels.Canvas
+	groundKey groundKey
+	groundOK  bool
+}
+
+// groundKey is what the ground layer depends on.
+type groundKey struct {
+	pw, ph       int
+	cw, ch, top  float64
+	w, h         int
+	shore, start float64
 }
 
 // New returns a w×h scene that draws randomness from rng, exactly as smooth
@@ -176,7 +191,8 @@ func (s *Scene) Paint(c *pixels.Canvas, b scene.Box) {
 		s.glows = append(s.glows, fw.Glows()...)
 	}
 
-	s.paintSand(c, p, W)
+	s.paintGround(c, p, W)
+	s.paintSand(c, p)
 	s.paintRocks(c, p)
 	s.paintSea(c, p, W)
 	s.paintWash(c, p)
@@ -263,11 +279,32 @@ func (s *Scene) floorEnd(W int) float64 {
 	return min(float64(W), sh*(stripDots-coastsim.SandTop)/(coastsim.SeaRow+3-coastsim.SandTop)+1)
 }
 
-// paintSand draws the beach: a solid band of sand with a sunlit crest,
-// darkening with depth, scattered with light and dark grains, and darker
-// where the wash has wet it. It runs on under the sea as the floor, which
-// the water tints.
-func (s *Scene) paintSand(c *pixels.Canvas, p pen, W int) {
+// paintGround draws the ground layer onto c, painting it afresh first if
+// the canvas or the layout has changed since it was last painted.
+func (s *Scene) paintGround(c *pixels.Canvas, p pen, W int) {
+	pw, ph := c.Size()
+	w, h := s.sim.Size()
+	k := groundKey{pw: pw, ph: ph, cw: p.cw, ch: p.ch, top: p.top, w: w, h: h, shore: s.sim.ShoreCol(), start: s.waterStart()}
+	if !s.groundOK || k != s.groundKey {
+		cw, ch := c.Cell()
+		s.ground.Reset(w, h, cw, ch)
+		if gw, gh := s.ground.Size(); gw != pw || gh != ph {
+			// Not a canvas this scene's own layout can match; paint
+			// straight onto it.
+			s.groundOK = false
+			s.paintGroundOn(c, p, W)
+			return
+		}
+		s.paintGroundOn(&s.ground, p, W)
+		s.groundKey, s.groundOK = k, true
+	}
+	c.Draw(&s.ground)
+}
+
+// paintGroundOn paints the beach's unchanging part onto c: a solid band of
+// sand darkening with depth, scattered with light and dark grains, running
+// on under the sea as the floor, which the water tints.
+func (s *Scene) paintGroundOn(c *pixels.Canvas, p pen, W int) {
 	end := s.floorEnd(W)
 	sunk := min(s.waterStart()+lapIn, end) // where the water's tint is full
 	sand := func(x float64) float64 { return at(s.sand, x) }
@@ -301,6 +338,12 @@ func (s *Scene) paintSand(c *pixels.Canvas, p pen, W int) {
 			c.Disc(px, py, r, col, 0.7)
 		}
 	}
+}
+
+// paintSand draws the beach's changing part over the ground: darker where
+// the wash has wet it, and a sunlit crest where it is dry.
+func (s *Scene) paintSand(c *pixels.Canvas, p pen) {
+	end := s.floorEnd(len(s.sand) - 1)
 
 	// The wet strip: as deep and as dark as the sand is wet.
 	wet := s.sim.Wet()
