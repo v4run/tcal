@@ -20,8 +20,10 @@ import (
 
 	"github.com/v4run/tcal/internal/events"
 	"github.com/v4run/tcal/internal/kitty"
+	pxtrees "github.com/v4run/tcal/internal/pixel/trees"
 	"github.com/v4run/tcal/internal/pixels"
 	smoothseasons "github.com/v4run/tcal/internal/smooth/seasons"
+	smoothtrees "github.com/v4run/tcal/internal/smooth/trees"
 )
 
 // recorder is a GraphicsWriter that keeps a copy of every frame.
@@ -46,11 +48,16 @@ const deleteCmd = "a=d,d=I,i=42"
 // pixelModel is a w×h model showing the pixel seasons background on now,
 // writing its frames to the returned recorder.
 func pixelModel(w, h int, now time.Time, bo BackgroundOptions, o PixelOptions) (Model, *recorder) {
+	return pixelModelOf("seasons", w, h, now, bo, o)
+}
+
+// pixelModelOf is pixelModel for the named background.
+func pixelModelOf(name string, w, h int, now time.Time, bo BackgroundOptions, o PixelOptions) (Model, *recorder) {
 	m := runnerModel(w, h)
 	m.state.Now, m.state.Today = now, now
 	m.state.Anchor = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	bo.Style = StylePixel
-	m = m.WithBackground("seasons", bo)
+	m = m.WithBackground(name, bo)
 	if o.CellSize == nil {
 		o.CellSize = cell8x16
 	}
@@ -398,6 +405,68 @@ func TestPixel_FrameCost(t *testing.T) {
 	}
 	const frames = 30
 	m, rec := pixelModel(200, 60, localDay(time.January, 20), BackgroundOptions{}, PixelOptions{PPC: 8})
+	m = tickN(m, 1) // size the canvas and mask
+	start := time.Now()
+	tickN(m, frames)
+	avg := time.Since(start) / frames
+	t.Logf("%v per frame, %d bytes in the last", avg, len(rec.last()))
+	if avg > 25*time.Millisecond {
+		t.Errorf("%v per frame, want < 25ms", avg)
+	}
+}
+
+func TestNewScene_PixelTreesIsPixelScene(t *testing.T) {
+	sc := newScene("trees", 80, 24, BackgroundOptions{Style: StylePixel, Events: true}, localDay(time.April, 1))
+	if _, ok := sc.(pixels.Scene); !ok {
+		t.Fatalf("got %T, want a pixels.Scene", sc)
+	}
+	if _, ok := sc.(pixels.Fallbacker); !ok {
+		t.Fatalf("got %T, want a pixels.Fallbacker", sc)
+	}
+}
+
+func TestPixel_TreesTooLargeContinuesSim(t *testing.T) {
+	t.Cleanup(func() { frameFn = kitty.Frame })
+	frameFn = func(cmds []byte, tmux bool) ([]byte, error) {
+		if bytes.Contains(cmds, []byte("a=T")) {
+			return nil, kitty.ErrTooLarge
+		}
+		return kitty.Frame(cmds, tmux)
+	}
+	m, _ := pixelModelOf("trees", 80, 24, localDay(time.July, 10), BackgroundOptions{Events: true}, PixelOptions{PPC: 8, Tmux: true})
+	ps, ok := m.bg.(*pxtrees.Scene)
+	if !ok {
+		t.Fatalf("bg is %T, want pixel trees", m.bg)
+	}
+	sim := ps.Sim()
+	trees := sim.Trees() // the trees grow and sway as it steps; the slice must stay the same
+	for range 30 {
+		m = tickN(m, 1)
+		if m.px == nil {
+			break
+		}
+	}
+	sm, ok := m.bg.(*smoothtrees.Scene)
+	if !ok {
+		t.Fatalf("after 30 oversized frames bg is %T, want smooth trees", m.bg)
+	}
+	if sm.Sim() != sim {
+		t.Error("the smooth trees do not continue the pixel scene's simulation")
+	}
+	if got := sm.Sim().Trees(); len(got) != len(trees) || len(got) == 0 || &got[0] != &trees[0] {
+		t.Error("the trees were replaced across the fallback")
+	}
+}
+
+func TestPixel_TreesFrameCost(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing test")
+	}
+	if raceEnabled {
+		t.Skip("timing budget does not hold under the race detector")
+	}
+	const frames = 30
+	m, rec := pixelModelOf("trees", 200, 60, localDay(time.December, 13), BackgroundOptions{Events: true}, PixelOptions{PPC: 8})
 	m = tickN(m, 1) // size the canvas and mask
 	start := time.Now()
 	tickN(m, frames)

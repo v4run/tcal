@@ -83,6 +83,9 @@ func New(w, h int, rng *rand.Rand) *Scene {
 // EnableEvents turns on holiday events, including the birthday if non-nil.
 func (s *Scene) EnableEvents(birthday *events.MonthDay) { s.sim.EnableEvents(birthday) }
 
+// Sim returns the shared simulation.
+func (s *Scene) Sim() *treesim.Sim { return s.sim }
+
 // Interval is the delay between Ticks.
 func (s *Scene) Interval() time.Duration { return step }
 
