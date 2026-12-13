@@ -161,6 +161,7 @@ bg-style = "smooth"
 ```
 tcal --bg seasons --bg-style pixel
 tcal --bg trees --bg-style pixel
+tcal --bg coast --bg-style pixel
 ```
 
 `--bg-ppc N` (config key `bg-ppc`) sets the pixels per cell column, `2`–`32`, default `8`. Lower is cheaper and softer.
@@ -308,6 +309,7 @@ After any change to layout/centering code, run through:
 - [ ] `tcal --bg seasons --bg-style pixel` in Ghostty directly, in a tmux pane (with `set -g allow-passthrough on`) and in `tmux display-popup -E -B -w 100% -h 100% "tcal --bg seasons --bg-style pixel"` — a pixel winter scene with a Christmas tree under the text in each.
 - [ ] Quit a pixel run (`q`) — no image is left behind in the terminal or tmux pane.
 - [ ] `tcal --bg seasons --bg-style pixel --bg-time 2026-11-08` — Diwali shows pixel holiday art, not the smooth scene; `--bg-ppc 4` is softer; `--bg-behind 40` fills blank cells outside tmux.
+- [ ] `tcal --bg coast --bg-style pixel --bg-time 2026-01-01` — pixel New Year fireworks over the sea; the strip stays clear of the calendar box, with no line of image showing inside it.
 - [ ] `tcal --bg random` a few times — a different background each launch; none ever draw over the calendar.
 - [ ] `tcal --bg container` in a tall terminal — a shipping container slides along the bottom and hops every bush; shrink the window until the strip would touch the calendar and it disappears.
 - [ ] `tcal --bg seasons --bg-time 2026-12-25` — a Christmas tree with twinkling lights in a corner; `--events=false` removes it.
