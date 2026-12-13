@@ -9,6 +9,7 @@ import (
 	"github.com/v4run/tcal/internal/kitty"
 	pxrain "github.com/v4run/tcal/internal/pixel/rain"
 	pxseasons "github.com/v4run/tcal/internal/pixel/seasons"
+	pxsky "github.com/v4run/tcal/internal/pixel/sky"
 	pxstarfield "github.com/v4run/tcal/internal/pixel/starfield"
 	pxtrees "github.com/v4run/tcal/internal/pixel/trees"
 	"github.com/v4run/tcal/internal/pixels"
@@ -27,6 +28,9 @@ var pixelBackgrounds = map[string]func(w, h int, rng *rand.Rand, o BackgroundOpt
 			s.EnableEvents(o.Birthday)
 		}
 		return s
+	},
+	"sky": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxsky.New(w, h, rng)
 	},
 	"starfield": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
 		return pxstarfield.New(w, h, rng)

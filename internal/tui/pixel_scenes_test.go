@@ -10,7 +10,7 @@ import (
 
 // pixelScenes lists the backgrounds that have a pixel version beyond seasons,
 // trees and the holidays. Each pixel task appends its name.
-var pixelScenes = []string{"rain", "starfield"}
+var pixelScenes = []string{"rain", "starfield", "sky"}
 
 func TestNewScene_PixelScenes(t *testing.T) {
 	for _, name := range pixelScenes {
