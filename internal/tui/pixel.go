@@ -8,6 +8,7 @@ import (
 
 	"github.com/v4run/tcal/internal/kitty"
 	pxflow "github.com/v4run/tcal/internal/pixel/flow"
+	pxlava "github.com/v4run/tcal/internal/pixel/lava"
 	pxrain "github.com/v4run/tcal/internal/pixel/rain"
 	pxseasons "github.com/v4run/tcal/internal/pixel/seasons"
 	pxsky "github.com/v4run/tcal/internal/pixel/sky"
@@ -22,6 +23,9 @@ import (
 var pixelBackgrounds = map[string]func(w, h int, rng *rand.Rand, o BackgroundOptions) scene.Scene{
 	"flow": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
 		return pxflow.New(w, h, rng)
+	},
+	"lava": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxlava.New(w, h, rng)
 	},
 	"rain": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
 		return pxrain.New(w, h, rng)
