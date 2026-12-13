@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/v4run/tcal/internal/kitty"
+	pxaquarium "github.com/v4run/tcal/internal/pixel/aquarium"
 	pxflow "github.com/v4run/tcal/internal/pixel/flow"
 	pxhourglass "github.com/v4run/tcal/internal/pixel/hourglass"
 	pxlava "github.com/v4run/tcal/internal/pixel/lava"
@@ -22,6 +23,9 @@ import (
 // pixelBackgrounds holds the pixel style's constructors. A name missing here
 // falls back to its smooth constructor, then to its classic one.
 var pixelBackgrounds = map[string]func(w, h int, rng *rand.Rand, o BackgroundOptions) scene.Scene{
+	"aquarium": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxaquarium.New(w, h, rng)
+	},
 	"flow": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
 		return pxflow.New(w, h, rng)
 	},
