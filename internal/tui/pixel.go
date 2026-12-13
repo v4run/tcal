@@ -8,6 +8,7 @@ import (
 
 	"github.com/v4run/tcal/internal/kitty"
 	pxaquarium "github.com/v4run/tcal/internal/pixel/aquarium"
+	pxcontainer "github.com/v4run/tcal/internal/pixel/container"
 	pxflow "github.com/v4run/tcal/internal/pixel/flow"
 	pxharbor "github.com/v4run/tcal/internal/pixel/harbor"
 	pxhourglass "github.com/v4run/tcal/internal/pixel/hourglass"
@@ -27,6 +28,9 @@ import (
 var pixelBackgrounds = map[string]func(w, h int, rng *rand.Rand, o BackgroundOptions) scene.Scene{
 	"aquarium": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
 		return pxaquarium.New(w, h, rng)
+	},
+	"container": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxcontainer.New(w, h, rng)
 	},
 	"flow": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
 		return pxflow.New(w, h, rng)
