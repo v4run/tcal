@@ -19,6 +19,12 @@ type Canvas struct {
 	w, h   int
 	cw, ch float64
 	pix    []float32 // r, g, b, a per pixel, premultiplied
+
+	// Every pixel outside [lo[y], hi[y]) in row y is transparent, so Clear
+	// and Export skip it.
+	lo, hi []int
+	// cellX[x] is the cell column pixel column x lies in.
+	cellX []int
 }
 
 // Mask is a per-cell opacity multiplier, row-major. A nil A means 1 everywhere.
@@ -39,7 +45,36 @@ func (c *Canvas) Reset(cols, rows int, cellW, cellH float64) {
 	} else {
 		c.pix = c.pix[:n]
 	}
-	c.Clear()
+	clear(c.pix)
+	c.lo, c.hi = resize(c.lo, c.h), resize(c.hi, c.h)
+	for y := range c.lo {
+		c.lo[y], c.hi[y] = c.w, 0
+	}
+	c.cellX = resize(c.cellX, c.w)
+	for x := range c.cellX {
+		c.cellX[x] = int(float64(x) / c.cw)
+	}
+}
+
+// resize returns s with length n, reusing its capacity.
+func resize(s []int, n int) []int {
+	if cap(s) < n {
+		return make([]int, n)
+	}
+	return s[:n]
+}
+
+// mark records that row y may be drawn on in columns [x0, x1).
+func (c *Canvas) mark(y, x0, x1 int) {
+	if x0 >= x1 {
+		return
+	}
+	if x0 < c.lo[y] {
+		c.lo[y] = x0
+	}
+	if x1 > c.hi[y] {
+		c.hi[y] = x1
+	}
 }
 
 // Size returns the canvas size in pixels.
@@ -49,9 +84,25 @@ func (c *Canvas) Size() (w, h int) { return c.w, c.h }
 func (c *Canvas) Cell() (cw, ch float64) { return c.cw, c.ch }
 
 // Clear makes every pixel transparent.
-func (c *Canvas) Clear() { clear(c.pix) }
+func (c *Canvas) Clear() {
+	for y, lo := range c.lo {
+		if hi := c.hi[y]; lo < hi {
+			clear(c.pix[(y*c.w+lo)*4 : (y*c.w+hi)*4])
+			c.lo[y], c.hi[y] = c.w, 0
+		}
+	}
+}
 
-func clamp01(v float64) float64 { return math.Min(math.Max(v, 0), 1) }
+// clamp01 clamps v to [0, 1]; NaN stays NaN.
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
 
 // over composites col at opacity a over pixel i.
 func (c *Canvas) over(i int, col scene.RGB, a float64) {
@@ -80,6 +131,7 @@ func (c *Canvas) bounds(x0, y0, x1, y1 float64) (ix0, iy0, ix1, iy1 int) {
 func (c *Canvas) fill(x0, y0, x1, y1 float64, col scene.RGB, a float64, cov func(px, py float64) float64) {
 	ix0, iy0, ix1, iy1 := c.bounds(x0, y0, x1, y1)
 	for y := iy0; y < iy1; y++ {
+		c.mark(y, ix0, ix1)
 		for x := ix0; x < ix1; x++ {
 			if k := cov(float64(x)+0.5, float64(y)+0.5); k > 0 {
 				c.over((y*c.w+x)*4, col, a*k)
@@ -96,10 +148,75 @@ func (c *Canvas) Disc(x, y, r float64, col scene.RGB, a float64) {
 // Line draws a round-capped segment of radius r.
 func (c *Canvas) Line(x0, y0, x1, y1, r float64, col scene.RGB, a float64) {
 	m := r + 1
-	c.fill(math.Min(x0, x1)-m, math.Min(y0, y1)-m, math.Max(x0, x1)+m, math.Max(y0, y1)+m, col, a,
-		func(px, py float64) float64 {
-			return clamp01(r + 0.5 - segDist(px, py, x0, y0, x1, y1))
-		})
+	ix0, iy0, ix1, iy1 := c.bounds(math.Min(x0, x1)-m, math.Min(y0, y1)-m, math.Max(x0, x1)+m, math.Max(y0, y1)+m)
+	// A pixel is covered where its centre is nearer the segment than R.
+	R := r + 0.5
+	for y := iy0; y < iy1; y++ {
+		py := float64(y) + 0.5
+		lo, hi := capsuleRow(py, x0, y0, x1, y1, R)
+		// The row's span, one pixel wider each side than rounding needs.
+		xs, xe := rowSpan(lo, hi, ix0, ix1)
+		c.mark(y, xs, xe)
+		for x := xs; x < xe; x++ {
+			if k := R - segDist(float64(x)+0.5, py, x0, y0, x1, y1); k > 0 {
+				c.over((y*c.w+x)*4, col, a*min(k, 1))
+			}
+		}
+	}
+}
+
+// rowSpan turns a row's covered x interval (lo, hi) into pixel columns
+// [xs, xe), whose centres cover it with a pixel to spare each side, within
+// [ix0, ix1). An empty interval (lo > hi) gives an empty span.
+func rowSpan(lo, hi float64, ix0, ix1 int) (xs, xe int) {
+	if !(lo <= hi) {
+		return ix0, ix0
+	}
+	xs = max(int(math.Floor(lo-0.5))-1, ix0)
+	xe = min(int(math.Ceil(hi-0.5))+2, ix1)
+	return xs, max(xe, xs)
+}
+
+// capsuleRow returns the x interval of the line y = py within distance R of
+// the segment (x0, y0)–(x1, y1), or lo > hi if none of it is.
+func capsuleRow(py, x0, y0, x1, y1, R float64) (lo, hi float64) {
+	lo, hi = math.Inf(1), math.Inf(-1)
+	R2 := R * R
+	for _, e := range [2][2]float64{{x0, y0}, {x1, y1}} {
+		if d := py - e[1]; d*d < R2 {
+			h := math.Sqrt(R2 - d*d)
+			lo, hi = math.Min(lo, e[0]-h), math.Max(hi, e[0]+h)
+		}
+	}
+	dx, dy := x1-x0, y1-y0
+	l2 := dx*dx + dy*dy
+	if l2 == 0 {
+		return lo, hi
+	}
+	// The band beside the segment: projection in [0, l2] and cross product
+	// within ±R·|d|, both linear in x.
+	ry := py - y0
+	a0, a1 := linRange(dx, ry*dy-x0*dx, 0, l2)
+	rl := R * math.Sqrt(l2)
+	b0, b1 := linRange(dy, -x0*dy-ry*dx, -rl, rl)
+	if s0, s1 := math.Max(a0, b0), math.Min(a1, b1); s0 <= s1 {
+		lo, hi = math.Min(lo, s0), math.Max(hi, s1)
+	}
+	return lo, hi
+}
+
+// linRange returns the x for which lo <= k*x + m <= hi: all of them, or
+// none (an empty range), when k is 0.
+func linRange(k, m, lo, hi float64) (x0, x1 float64) {
+	switch {
+	case k > 0:
+		return (lo - m) / k, (hi - m) / k
+	case k < 0:
+		return (hi - m) / k, (lo - m) / k
+	case lo <= m && m <= hi:
+		return math.Inf(-1), math.Inf(1)
+	}
+	return math.Inf(1), math.Inf(-1)
 }
 
 func segDist(px, py, x0, y0, x1, y1 float64) float64 {
@@ -149,20 +266,60 @@ func (c *Canvas) Polygon(pts [][2]float64, col scene.RGB, a float64) {
 		x0, x1 = math.Min(x0, p[0]), math.Max(x1, p[0])
 		y0, y1 = math.Min(y0, p[1]), math.Max(y1, p[1])
 	}
-	c.fill(x0-1, y0-1, x1+1, y1+1, col, a, func(px, py float64) float64 {
-		dist, inside := math.Inf(1), false
+	ix0, iy0, ix1, iy1 := c.bounds(x0-1, y0-1, x1+1, y1+1)
+	n := len(pts)
+	for y := iy0; y < iy1; y++ {
+		py := float64(y) + 0.5
+		// Only pixels within half a pixel of the polygon are covered, so
+		// within half a pixel of its edges' parts in the band around py.
+		lo, hi := math.Inf(1), math.Inf(-1)
 		for i, p := range pts {
-			q := pts[(i+1)%len(pts)]
-			dist = math.Min(dist, segDist(px, py, p[0], p[1], q[0], q[1]))
-			if (p[1] > py) != (q[1] > py) && px < p[0]+(py-p[1])*(q[0]-p[0])/(q[1]-p[1]) {
-				inside = !inside
+			if s0, s1, ok := bandX(p, pts[(i+1)%n], py-1.5, py+1.5); ok {
+				lo, hi = math.Min(lo, s0-1), math.Max(hi, s1+1)
 			}
 		}
-		if !inside {
-			dist = -dist
+		xs, xe := rowSpan(lo, hi, ix0, ix1)
+		c.mark(y, xs, xe)
+		for x := xs; x < xe; x++ {
+			px := float64(x) + 0.5
+			dist, inside := math.Inf(1), false
+			for i, p := range pts {
+				q := pts[(i+1)%n]
+				if d := segDist(px, py, p[0], p[1], q[0], q[1]); d < dist {
+					dist = d
+				}
+				if (p[1] > py) != (q[1] > py) && px < p[0]+(py-p[1])*(q[0]-p[0])/(q[1]-p[1]) {
+					inside = !inside
+				}
+			}
+			if !inside {
+				dist = -dist
+			}
+			if k := dist + 0.5; k > 0 {
+				c.over((y*c.w+x)*4, col, a*min(k, 1))
+			}
 		}
-		return clamp01(dist + 0.5)
-	})
+	}
+}
+
+// bandX returns the x range of the segment p–q's part with y in [y0, y1],
+// if it has one.
+func bandX(p, q [2]float64, y0, y1 float64) (lo, hi float64, ok bool) {
+	if p[1] > q[1] {
+		p, q = q, p
+	}
+	if q[1] < y0 || p[1] > y1 {
+		return 0, 0, false
+	}
+	if q[1] == p[1] {
+		return math.Min(p[0], q[0]), math.Max(p[0], q[0]), true
+	}
+	at := func(y float64) float64 {
+		t := clamp01((y - p[1]) / (q[1] - p[1]))
+		return p[0] + t*(q[0]-p[0])
+	}
+	a, b := at(y0), at(y1)
+	return math.Min(a, b), math.Max(a, b), true
 }
 
 // Glow adds a soft elliptical light with a (1-d)² falloff, d being the
@@ -174,6 +331,7 @@ func (c *Canvas) Glow(x, y, rx, ry float64, col scene.RGB, a float64) {
 	}
 	ix0, iy0, ix1, iy1 := c.bounds(x-rx, y-ry, x+rx, y+ry)
 	for py := iy0; py < iy1; py++ {
+		c.mark(py, ix0, ix1)
 		for px := ix0; px < ix1; px++ {
 			d := math.Hypot((float64(px)+0.5-x)/rx, (float64(py)+0.5-y)/ry)
 			if d >= 1 {
@@ -200,10 +358,25 @@ func (c *Canvas) Export(dst []byte, m Mask) []byte {
 	}
 	dst = dst[:n]
 	for y := 0; y < c.h; y++ {
-		cy := int(float64(y) / c.ch)
-		for x := 0; x < c.w; x++ {
-			i := (y*c.w + x) * 4
-			p, o := c.pix[i:i+4:i+4], dst[i:i+4:i+4]
+		row := dst[y*c.w*4 : (y+1)*c.w*4]
+		lo, hi := c.lo[y], c.hi[y]
+		if lo >= hi {
+			clear(row)
+			continue
+		}
+		clear(row[:lo*4])
+		clear(row[hi*4:])
+		// The mask's row for this pixel row; nil past the mask, where it
+		// hides everything.
+		var mrow []float32
+		if m.A != nil {
+			if cy := int(float64(y) / c.ch); cy < m.Rows {
+				mrow = m.A[cy*m.Cols : (cy+1)*m.Cols]
+			}
+		}
+		src := c.pix[y*c.w*4 : (y+1)*c.w*4]
+		for x := lo; x < hi; x++ {
+			p, o := src[x*4:x*4+4:x*4+4], row[x*4:x*4+4:x*4+4]
 			al := p[3]
 			if al <= 0 {
 				o[0], o[1], o[2], o[3] = 0, 0, 0, 0
@@ -211,11 +384,9 @@ func (c *Canvas) Export(dst []byte, m Mask) []byte {
 			}
 			mk := float32(1)
 			if m.A != nil {
-				cx := int(float64(x) / c.cw)
-				if cx < m.Cols && cy < m.Rows {
-					mk = m.A[cy*m.Cols+cx]
-				} else {
-					mk = 0
+				mk = 0
+				if cx := c.cellX[x]; cx < len(mrow) {
+					mk = mrow[cx]
 				}
 			}
 			for k := 0; k < 3; k++ {
