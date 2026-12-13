@@ -305,7 +305,7 @@ func TestStyle_DefaultIsClassic(t *testing.T) {
 }
 
 func TestStyles(t *testing.T) {
-	if got := Styles(); len(got) != 2 || got[0] != StyleClassic || got[1] != StyleSmooth {
+	if got := Styles(); len(got) != 3 || got[0] != StyleClassic || got[1] != StyleSmooth || got[2] != StylePixel {
 		t.Errorf("Styles() = %v", got)
 	}
 }
