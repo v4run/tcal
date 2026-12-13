@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/v4run/tcal/internal/scene"
+	starfieldsim "github.com/v4run/tcal/internal/sim/starfield"
 )
 
 const dt = 33 * time.Millisecond
@@ -17,9 +18,7 @@ func newScene(w, h int) *Scene { return New(w, h, rand.New(rand.NewPCG(1, 2))) }
 
 // quiet removes all stars and postpones the shooting star.
 func quiet(s *Scene) {
-	s.stars = nil
-	s.wait = time.Hour
-	s.comet = nil
+	s.sim.Quiet()
 }
 
 // dotPos returns the (column, row) in dots of the first plotted dot.
@@ -50,12 +49,12 @@ func lum(c scene.RGB) float64 {
 }
 
 func TestStarfield_Glides(t *testing.T) {
-	for l := range layers {
-		v := layers[l].speed
+	for l := range starfieldsim.Layers {
+		v := starfieldsim.Layers[l].Speed
 		s := newScene(100, 40)
 		quiet(s)
 		const x0 = 90.0
-		s.stars = []star{{x: x0, y: 10, layer: l}}
+		s.sim.Place(starfieldsim.Star{X: x0, Y: 10, Layer: l})
 		s.Step(0)
 		prev, _ := dotPos(s)
 		for i := 1; i <= 100; i++ {
@@ -76,15 +75,15 @@ func TestStarfield_Glides(t *testing.T) {
 func TestStarfield_Parallax(t *testing.T) {
 	s := newScene(200, 40)
 	quiet(s)
-	for l := range layers {
-		s.stars = append(s.stars, star{x: 150, y: float64(5 + l*10), layer: l})
+	for l := range starfieldsim.Layers {
+		s.sim.Place(append(s.sim.Stars(), starfieldsim.Star{X: 150, Y: float64(5 + l*10), Layer: l})...)
 	}
 	for range 90 {
 		s.Step(dt)
 	}
 	var moved []float64
-	for _, st := range s.stars {
-		moved = append(moved, 150-st.x)
+	for _, st := range s.sim.Stars() {
+		moved = append(moved, 150-st.X)
 	}
 	if !(moved[0] < moved[1] && moved[1] < moved[2]) {
 		t.Fatalf("displacements not increasing with layer: %v", moved)
@@ -92,8 +91,8 @@ func TestStarfield_Parallax(t *testing.T) {
 	if !(lum(layerCol[0]) < lum(layerCol[1]) && lum(layerCol[1]) < lum(layerCol[2])) {
 		t.Fatal("near layers not brighter")
 	}
-	for l, st := range s.stars {
-		got := s.canvas.RGB(int(st.x), int(st.y))
+	for l, st := range s.sim.Stars() {
+		got := s.canvas.RGB(int(st.X), int(st.Y))
 		if got != layerCol[l] {
 			t.Errorf("layer %d drawn %v, want %v", l, got, layerCol[l])
 		}
@@ -103,50 +102,18 @@ func TestStarfield_Parallax(t *testing.T) {
 func TestStarfield_Wraps(t *testing.T) {
 	s := newScene(40, 20)
 	quiet(s)
-	s.stars = []star{{x: 0.1, y: 3, layer: 2}}
+	s.sim.Place(starfieldsim.Star{X: 0.1, Y: 3, Layer: 2})
 	s.Step(time.Second)
-	st := s.stars[0]
-	if st.x < float64(s.w)-1.5 || st.x >= float64(s.w) {
-		t.Fatalf("x = %v, want near right edge", st.x)
+	st := s.sim.Stars()[0]
+	w, h := s.sim.Size()
+	if st.X < float64(w)-1.5 || st.X >= float64(w) {
+		t.Fatalf("x = %v, want near right edge", st.X)
 	}
-	if st.y < 0 || st.y >= float64(s.h) {
-		t.Fatalf("y = %v off screen", st.y)
+	if st.Y < 0 || st.Y >= float64(h) {
+		t.Fatalf("y = %v off screen", st.Y)
 	}
-	if x, _ := dotPos(s); x < (s.w-2)*2 {
+	if x, _ := dotPos(s); x < (w-2)*2 {
 		t.Fatalf("not drawn at right edge: dot %d", x)
-	}
-}
-
-func TestStarfield_DensityAndResize(t *testing.T) {
-	s := newScene(80, 24)
-	for _, sz := range [][2]int{{200, 60}, {30, 10}, {5, 3}, {0, 0}, {1, 1}, {80, 24}} {
-		s.Resize(sz[0], sz[1])
-		s.Step(dt)
-		want := 0
-		if sz[0] > 0 && sz[1] > 0 {
-			want = max(1, sz[0]*sz[1]/cellsPerStar)
-		}
-		if len(s.stars) != want {
-			t.Errorf("%v: %d stars, want %d", sz, len(s.stars), want)
-		}
-		for _, st := range s.stars {
-			if st.x < 0 || st.x >= float64(sz[0]) || st.y < 0 || st.y >= float64(sz[1]) {
-				t.Fatalf("%v: star off screen %+v", sz, st)
-			}
-		}
-	}
-}
-
-func TestStarfield_LayerShares(t *testing.T) {
-	s := newScene(400, 200)
-	var n [3]float64
-	for _, st := range s.stars {
-		n[st.layer]++
-	}
-	for l := range layers {
-		if f := n[l] / float64(len(s.stars)); math.Abs(f-layers[l].share) > 0.03 {
-			t.Errorf("layer %d share %.2f, want %.2f", l, f, layers[l].share)
-		}
 	}
 }
 
@@ -173,7 +140,7 @@ func TestStarfield_CometGlides(t *testing.T) {
 	s := newScene(120, 40)
 	quiet(s)
 	const x0, y0, vx, vy = 5.0, 6.0, 15.0, 1.8
-	s.comet = &comet{x: x0, y: y0, vx: vx, vy: vy, seed: 7}
+	s.sim.PlaceComet(starfieldsim.Comet{X: x0, Y: y0, VX: vx, VY: vy, Seed: 7})
 	s.Step(0)
 	for i := 1; i <= 100; i++ {
 		s.Step(dt)
@@ -196,15 +163,16 @@ func TestStarfield_CometTailWidensAndFades(t *testing.T) {
 	s := newScene(200, 60)
 	quiet(s)
 	const hx, hy, vx, vy = 100.0, 20.0, 15.0, 1.8
-	s.comet = &comet{x: hx, y: hy, vx: vx, vy: vy, seed: 3}
+	s.sim.PlaceComet(starfieldsim.Comet{X: hx, Y: hy, VX: vx, VY: vy, Seed: 3})
 	s.Step(0)
 	hx2, hy4 := int(hx*2), int(hy*4)
 	slope := vy / vx
+	_, h := s.sim.Size()
 	type bin struct{ lo, hi int }
 	spread := func(b bin) int {
 		lo, hi := math.MaxInt, math.MinInt
 		for dd := b.lo; dd <= b.hi; dd++ {
-			for dy := range s.h * 4 {
+			for dy := range h * 4 {
 				if hasDot(s, hx2-dd, dy) {
 					r := dy - (hy4 - int(2*slope*float64(dd)))
 					lo, hi = min(lo, r), max(hi, r)
@@ -219,7 +187,7 @@ func TestStarfield_CometTailWidensAndFades(t *testing.T) {
 	meanLum := func(b bin) float64 {
 		sum, n := 0.0, 0
 		for dd := b.lo; dd <= b.hi; dd++ {
-			for dy := range s.h * 4 {
+			for dy := range h * 4 {
 				if hasDot(s, hx2-dd, dy) {
 					sum += lum(s.canvas.RGB((hx2-dd)>>1, dy>>2))
 					n++
@@ -241,84 +209,5 @@ func TestStarfield_CometTailWidensAndFades(t *testing.T) {
 	}
 	if ln >= lum(coreCol) {
 		t.Fatal("tail not dimmer than head")
-	}
-}
-
-func TestStarfield_CometTiming(t *testing.T) {
-	const w = 120
-	s := newScene(w, 40)
-	s.stars = nil
-	var (
-		now, lastEnd, crossIn, crossOut time.Duration
-		starts                          int
-		wasOn, entered                  bool
-	)
-	for now < 400*time.Second {
-		s.Step(dt)
-		now += dt
-		c := s.comet
-		if c == nil {
-			if wasOn {
-				lastEnd = now
-			}
-			wasOn = false
-			continue
-		}
-		if !wasOn {
-			starts++
-			entered = false
-			if starts == 1 {
-				if now < 30*time.Second-dt || now > 50*time.Second+dt {
-					t.Fatalf("first comet at %v, want 30-50 s", now)
-				}
-			} else if gap := now - lastEnd; gap < 30*time.Second-dt {
-				t.Fatalf("gap %v < 30 s", gap)
-			}
-		}
-		wasOn = true
-		if c.x >= 0 && c.x <= w {
-			if !entered {
-				crossIn, entered = now, true
-			}
-			crossOut = now
-			if d := (crossOut - crossIn).Seconds(); d > 10.1 {
-				t.Fatalf("crossing %v s > 10", d)
-			}
-		} else if entered && (c.x < 0) == (c.vx < 0) {
-			if d := (crossOut - crossIn).Seconds(); d < 5.9 {
-				t.Fatalf("crossing %v s < 6", d)
-			}
-			entered = false
-		}
-	}
-	if starts < 5 {
-		t.Fatalf("only %d comets in 400 s", starts)
-	}
-}
-
-func TestStarfield_StepSizeIndependent(t *testing.T) {
-	a, b := newScene(100, 40), newScene(100, 40)
-	sawComet := false
-	for range 3000 {
-		a.Step(2 * dt)
-		b.Step(dt)
-		b.Step(dt)
-		if (a.comet == nil) != (b.comet == nil) {
-			t.Fatal("comet state differs")
-		}
-		if a.comet != nil {
-			sawComet = true
-			if math.Abs(a.comet.x-b.comet.x) > 1e-6 || math.Abs(a.comet.y-b.comet.y) > 1e-6 {
-				t.Fatalf("comet position differs %+v %+v", *a.comet, *b.comet)
-			}
-		}
-	}
-	if !sawComet {
-		t.Fatal("no comet seen")
-	}
-	for i := range a.stars {
-		if math.Abs(a.stars[i].x-b.stars[i].x) > 1e-6 || a.stars[i].y != b.stars[i].y {
-			t.Fatalf("star %d differs: %+v vs %+v", i, a.stars[i], b.stars[i])
-		}
 	}
 }
