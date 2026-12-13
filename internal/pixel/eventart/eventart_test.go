@@ -200,3 +200,13 @@ func TestOnam_RingsGrowByDay(t *testing.T) {
 		t.Errorf("lit pixels on day 1 = %d, last day = %d; want 0 < day 1 < last day", first, last)
 	}
 }
+
+func TestKinds_All13(t *testing.T) {
+	ks := Kinds()
+	if len(ks) != 13 {
+		t.Errorf("len(Kinds()) = %d, want 13: %v", len(ks), ks)
+	}
+	if smooth := smootheventart.Kinds(); !slices.Equal(ks, smooth) {
+		t.Errorf("Kinds() = %v, want smooth's %v", ks, smooth)
+	}
+}
