@@ -239,3 +239,43 @@ func TestPixelLava_GlowOutside(t *testing.T) {
 		t.Errorf("mean alpha far above the blob is %v, want 0", far)
 	}
 }
+
+// TestPixelLava_EdgeIsotropicOnTallCells checks that on cells taller than
+// 1:2 (15×38, as some terminals have) the soft edge and glow are as wide
+// in pixels across a blob as they are up and down it.
+func TestPixelLava_EdgeIsotropicOnTallCells(t *testing.T) {
+	const cw, ch = 8, 8 * 38.0 / 15
+	s := lone(40, 12, 3)
+	var c pixels.Canvas
+	c.Reset(cols, rows, cw, ch)
+	s.Paint(&c, emptyBox)
+	pw, _ := c.Size()
+	img := c.Export(nil, pixels.Mask{})
+	at := func(x, y int) int { return int(img[(y*pw+x)*4+3]) }
+	_, cellH := c.Cell()
+	cx, cy := int(40*cw), int(12*cellH)
+	// ramp is how many pixels the alpha takes, coming in from outside along
+	// a line toward the centre, to go from 0 to its peak.
+	ramp := func(n int, a func(i int) int) int {
+		peak, first, top := 0, -1, 0
+		for i := 0; i < n; i++ {
+			v := a(i)
+			if v > 0 && first < 0 {
+				first = i
+			}
+			if v > peak {
+				peak, top = v, i
+			}
+		}
+		if first < 0 {
+			t.Fatal("the blob is unpainted")
+		}
+		return top - first
+	}
+	across := ramp(cx, func(i int) int { return at(i, cy) })
+	down := ramp(cy, func(i int) int { return at(cx, i) })
+	t.Logf("ramp across %d px, down %d px", across, down)
+	if r := float64(across) / float64(down); r < 0.85 || r > 1.15 {
+		t.Errorf("edge ramp across %d px, down %d px; want within 15%%", across, down)
+	}
+}

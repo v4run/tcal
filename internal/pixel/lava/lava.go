@@ -38,7 +38,12 @@ type Scene struct {
 	// rField is Σ r·r²/d², so rField/field is the radius of the blobs that
 	// make the field there, weighted by their share.
 	field, rField []float32
-	lo, hi        []int
+	// gx and gy are Σ r²·d⃗/d⁴, in rows, which points the way the field
+	// falls, so shade can measure the edge in pixels along it. They are
+	// only kept when a row is not as tall in pixels as Aspect columns are
+	// wide; otherwise every direction has the same scale.
+	gx, gy []float32
+	lo, hi []int
 	// colX and rowY are each pixel column's and row's centre in columns and
 	// rows, worked out as the sim's Field does from dots, for the canvas
 	// size and cell size they were made for.
@@ -147,6 +152,10 @@ func (s *Scene) size(pw, ph int, cw, ch float64) {
 	s.pw, s.ph, s.cw, s.ch = pw, ph, cw, ch
 	s.field = make([]float32, pw*ph)
 	s.rField = make([]float32, pw*ph)
+	s.gx, s.gy = nil, nil
+	if !s.isotropic() {
+		s.gx, s.gy = make([]float32, pw*ph), make([]float32, pw*ph)
+	}
 	s.lo, s.hi = make([]int, ph), make([]int, ph)
 	s.colX, s.rowY = make([]float64, pw), make([]float64, ph)
 	// The sim samples at dots, 2 per column and 4 per row; going through
@@ -188,6 +197,10 @@ func (s *Scene) accumulate() {
 		if hi := s.hi[y]; lo < hi {
 			clear(s.field[y*s.pw+lo : y*s.pw+hi])
 			clear(s.rField[y*s.pw+lo : y*s.pw+hi])
+			if s.gx != nil {
+				clear(s.gx[y*s.pw+lo : y*s.pw+hi])
+				clear(s.gy[y*s.pw+lo : y*s.pw+hi])
+			}
 		}
 	}
 	for _, b := range blobs {
@@ -203,6 +216,10 @@ func (s *Scene) accumulate() {
 			dy := s.rowY[y] - b.Y
 			dy2 := dy * dy
 			f, rf := s.field[y*s.pw:(y+1)*s.pw], s.rField[y*s.pw:(y+1)*s.pw]
+			var gx, gy []float32
+			if s.gx != nil {
+				gx, gy = s.gx[y*s.pw:(y+1)*s.pw], s.gy[y*s.pw:(y+1)*s.pw]
+			}
 			for x := x0; x < x1; x++ {
 				dx := (s.colX[x] - b.X) / lavasim.Aspect
 				// The sim's contribution, term for term, faded out toward
@@ -214,6 +231,11 @@ func (s *Scene) accumulate() {
 					}
 					f[x] += float32(v)
 					rf[x] += float32(v * b.R)
+					if gx != nil {
+						k := v / (d2 + 1e-6)
+						gx[x] += float32(k * dx)
+						gy[x] += float32(k * dy)
+					}
 				}
 			}
 		}
@@ -243,9 +265,17 @@ func (s *Scene) draw(c *pixels.Canvas) {
 	for y, lo := range s.lo {
 		hi := s.hi[y]
 		f, rf := s.field[y*s.pw:(y+1)*s.pw], s.rField[y*s.pw:(y+1)*s.pw]
+		var gx, gy []float32
+		if s.gx != nil {
+			gx, gy = s.gx[y*s.pw:(y+1)*s.pw], s.gy[y*s.pw:(y+1)*s.pw]
+		}
 		run := runner{c: c, y: float64(y) + 0.5}
 		for x := lo; x < hi; x++ {
-			col, a, ok := s.shade(f[x], rf[x], edge, glow)
+			unit := s.ch
+			if gx != nil {
+				unit = s.unit(gx[x], gy[x])
+			}
+			col, a, ok := s.shade(f[x], rf[x], unit, edge, glow)
 			if !ok {
 				run.flush()
 				continue
@@ -256,9 +286,30 @@ func (s *Scene) draw(c *pixels.Canvas) {
 	}
 }
 
+// isotropic reports whether a row is as tall in pixels as Aspect columns
+// are wide, as on 1:2 cells, so a distance in rows is the same number of
+// pixels in every direction.
+func (s *Scene) isotropic() bool { return lavasim.Aspect*s.cw == s.ch }
+
+// unit is how many pixels one row of distance to the edge spans at a pixel
+// where the field falls along (gx, gy), in rows. The edge's normal there is
+// that direction, and a distance d along a normal n in rows is
+// d / |(nx/ax, ny/ch)| pixels, for a row Aspect columns wide (ax pixels) and
+// ch pixels tall.
+func (s *Scene) unit(gx, gy float32) float64 {
+	ax := lavasim.Aspect * s.cw
+	x, y := float64(gx), float64(gy)
+	n := math.Hypot(x, y)
+	if n == 0 {
+		return min(ax, s.ch)
+	}
+	return n / math.Hypot(x/ax, y/s.ch)
+}
+
 // shade returns the colour and opacity of a pixel with field f and
-// radius-weighted field rf, or false if it is left unpainted.
-func (s *Scene) shade(f, rf float32, edge, glow float64) (scene.RGB, float64, bool) {
+// radius-weighted field rf, or false if it is left unpainted. A row of
+// distance to the edge spans unit pixels there.
+func (s *Scene) shade(f, rf float32, unit, edge, glow float64) (scene.RGB, float64, bool) {
 	if f <= 0 {
 		return scene.RGB{}, 0, false
 	}
@@ -266,7 +317,7 @@ func (s *Scene) shade(f, rf float32, edge, glow float64) (scene.RGB, float64, bo
 	// r the field at distance d is (r/d)², so this is exactly r-d; where
 	// blobs merge, r is their radius weighted by their share of the field.
 	r := float64(rf / f)
-	sd := r * (1 - math.Sqrt(lavasim.Threshold/float64(f))) * s.ch
+	sd := r * (1 - math.Sqrt(lavasim.Threshold/float64(f))) * unit
 	if sd <= -glow {
 		return scene.RGB{}, 0, false
 	}
