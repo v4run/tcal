@@ -439,7 +439,10 @@ func TestPixel_TreesTooLargeContinuesSim(t *testing.T) {
 		t.Fatalf("bg is %T, want pixel trees", m.bg)
 	}
 	sim := ps.Sim()
-	trees := sim.Trees() // the trees grow and sway as it steps; the slice must stay the same
+	var seeds []int // the sim refits its trees to the calendar box, but keeps their seeds
+	for _, tr := range sim.Trees() {
+		seeds = append(seeds, tr.Seed)
+	}
 	for range 30 {
 		m = tickN(m, 1)
 		if m.px == nil {
@@ -453,8 +456,14 @@ func TestPixel_TreesTooLargeContinuesSim(t *testing.T) {
 	if sm.Sim() != sim {
 		t.Error("the smooth trees do not continue the pixel scene's simulation")
 	}
-	if got := sm.Sim().Trees(); len(got) != len(trees) || len(got) == 0 || &got[0] != &trees[0] {
-		t.Error("the trees were replaced across the fallback")
+	got := sm.Sim().Trees()
+	if len(got) != len(seeds) || len(got) == 0 {
+		t.Fatalf("%d trees after the fallback, want %d", len(got), len(seeds))
+	}
+	for i, tr := range got {
+		if tr.Seed != seeds[i] {
+			t.Errorf("tree %d: seed %d, was %d", i, tr.Seed, seeds[i])
+		}
 	}
 }
 
