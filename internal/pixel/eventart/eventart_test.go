@@ -178,3 +178,25 @@ func TestChristmas_PaintsWholeTree(t *testing.T) {
 		t.Errorf("painted %d pixels, want at least 200", n)
 	}
 }
+
+func TestOnam_RingsGrowByDay(t *testing.T) {
+	const w, h = 80, 24
+	o := occurrence(t, events.Onam)
+	lit := func(now time.Time) int {
+		a := New(events.Onam, rand.New(rand.NewPCG(1, 2)))
+		a.SetTime(now, o)
+		a.Resize(w, h)
+		px := paint(a, w, h, emptyBox)
+		n := 0
+		for i := 3; i < len(px); i += 4 {
+			if px[i] != 0 {
+				n++
+			}
+		}
+		return n
+	}
+	first, last := lit(o.Start.Add(6*time.Hour)), lit(o.End.Add(-6*time.Hour))
+	if first == 0 || first >= last {
+		t.Errorf("lit pixels on day 1 = %d, last day = %d; want 0 < day 1 < last day", first, last)
+	}
+}

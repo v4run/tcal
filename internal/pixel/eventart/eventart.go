@@ -63,3 +63,59 @@ func lerp(a, b scene.RGB, t float64) scene.RGB {
 	f := func(x, y uint8) uint8 { return uint8(math.Round(float64(x) + (float64(y)-float64(x))*t)) }
 	return scene.RGB{R: f(a.R, b.R), G: f(a.G, b.G), B: f(a.B, b.B)}
 }
+
+// chance is the probability of at least one event in dt at rate per
+// second. Copied from internal/smooth/eventart.
+func chance(rate float64, dt time.Duration) float64 {
+	return 1 - math.Exp(-rate*dt.Seconds())
+}
+
+// edgeMargin is the columns kept clear between a side region and the
+// screen's left or right edge. Copied from internal/smooth/eventart.
+const edgeMargin = 2
+
+// edgeRegion is an rw×rh region against the left or right side of the
+// screen, edgeMargin columns in and one row clear of the top or bottom
+// edge, or empty when the screen cannot hold it. Copied from
+// internal/smooth/eventart.
+func edgeRegion(w, h, rw, rh int, right, bottom bool) smootheventart.Region {
+	if rw <= 0 || rh <= 0 || w < rw+2*edgeMargin || h < rh+2 {
+		return smootheventart.Region{}
+	}
+	r := smootheventart.Region{X0: edgeMargin, Y0: 1, W: rw, H: rh}
+	if right {
+		r.X0 = w - edgeMargin - rw
+	}
+	if bottom {
+		r.Y0 = h - 1 - rh
+	}
+	return r
+}
+
+// columnHeight is the height of a side column on an h-row screen: as tall
+// as the screen allows up to maxH, or 0 when that is under minH. Copied
+// from internal/smooth/eventart.
+func columnHeight(h, minH, maxH int) int {
+	ch := min(h-2, maxH)
+	if ch < minH {
+		return 0
+	}
+	return ch
+}
+
+// teardrop appends to p[:0] a flame outline with its round bottom at
+// (x, y), half-width hw, height h and its tip pushed sideways by lean, all
+// in pixels, and returns it.
+func teardrop(p [][2]float64, x, y, hw, h, lean float64) [][2]float64 {
+	const steps = 18
+	p = p[:0]
+	for i := range steps {
+		u := 2 * math.Pi * float64(i) / steps
+		// X peaks near 0.77 at u≈2.2; normalise to hw. Y runs -1 (tip) to 1.
+		X := math.Sin(u) * math.Pow(math.Sin(u/2), 1.4) / 0.77
+		Y := -math.Cos(u)
+		up := (1 - Y) / 2 // 0 at the bottom, 1 at the tip
+		p = append(p, [2]float64{x + hw*X + lean*up*up, y - h*up})
+	}
+	return p
+}
