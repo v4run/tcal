@@ -64,8 +64,9 @@ tcal --print | lpr
 | `--bg-behind`    | `0`            | background opacity behind the calendar and clock, `0`–`100`; `0` keeps it clear. Every step shows in true colour; other palettes are only off or faint |
 | `--bg-color`     | `true`         | tint the background; `false` draws it dim in the foreground color |
 | `--bg-time`      | now            | time seen by `sky`/`hourglass` and by [events](#events): `HH:MM`, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` |
-| `--bg-style`     | `classic`      | `classic \| smooth`; see [Smooth style](#smooth-style) |
+| `--bg-style`     | `classic`      | `classic \| smooth \| pixel`; see [Smooth style](#smooth-style) and [Pixel style](#pixel-style) |
 | `--bg-palette`   | `auto`         | `auto \| truecolor \| ansi`; colors used by the smooth style |
+| `--bg-ppc`       | `8`            | pixel style: pixels per cell column, `2`–`32`; lower is cheaper and softer |
 | `--events`       | `true`         | show holiday scenes in the `seasons` background; `--events=false` turns them off |
 | `--config`       | see [Config file](#config-file) | read this config file instead of the default; an error if it is missing |
 | `--init-config`  | `false`        | write a config file with every default to `--config` or the default location, then exit; never overwrites |
@@ -153,6 +154,31 @@ bg-style = "smooth"
 
 **Synchronized output.** In smooth style, tcal wraps each screen update in the synchronized-output sequence (mode 2026) so that terminals which support it draw the frame at once without tearing. Bubble Tea does not send this itself, so tcal does. Terminals that do not support it ignore it. Classic style does not send it.
 
+## Pixel style
+
+`--bg-style pixel` draws the background as a real image with the [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), under the calendar text. It works in kitty and Ghostty, directly and inside tmux (including tmux popups).
+
+```
+tcal --bg seasons --bg-style pixel
+```
+
+`--bg-ppc N` (config key `bg-ppc`) sets the pixels per cell column, `2`–`32`, default `8`. Lower is cheaper and softer.
+
+Only `seasons` has a pixel version so far; every other background uses its smooth version under `--bg-style pixel`. Only Christmas has pixel holiday art; on other holidays the seasons background shows its smooth version for that day.
+
+**Fallback.** Pixel falls back silently to smooth, with the same output as `--bg-style smooth`, when:
+
+- the terminal is not kitty or Ghostty;
+- inside tmux, any attached client is not kitty or Ghostty, or `allow-passthrough` is off (turn it on with `set -g allow-passthrough on`);
+- colour is off (`--no-color`, `NO_COLOR` or `--bg-color=false`);
+- `--bg-palette ansi` was given explicitly.
+
+Detection happens once, at startup: a tmux client that attaches later from another terminal is not detected.
+
+**`--bg-behind`** works with pixel outside tmux, where the image shows only in blank calendar cells. Inside tmux it has no effect.
+
+**tmux size limit.** tmux passes at most 1 MB per escape sequence. A very large frame (a huge window with a high `--bg-ppc`) exceeds that; after repeated oversize frames the background switches to smooth.
+
 ## Events
 
 On special days the `seasons` background adds a small, dim holiday scene beside the calendar; the season's particles keep running. Only one event shows at a time.
@@ -232,7 +258,8 @@ no-color    = false
 bg          = "random"      # none | random | <background name>
 bg-color    = true
 bg-behind   = 0             # 0-100, background opacity behind the calendar
-bg-style    = "classic"    # classic | smooth
+bg-style    = "classic"    # classic | smooth | pixel
+bg-ppc      = 8             # 2-32, pixels per cell column (pixel style)
 bg-palette  = "auto"       # auto | truecolor | ansi
 events      = true
 
@@ -277,6 +304,9 @@ After any change to layout/centering code, run through:
 - [ ] `COLORTERM= tcal --bg-style smooth --bg sky` — ANSI fallback: 16-color tinting only, still recognisable.
 - [ ] `COLORTERM= tcal --bg-style smooth --bg sky --bg-palette truecolor` — full true colour even with `COLORTERM` unset.
 - [ ] `tcal --bg-style smooth --bg seasons --bg-time 2026-12-25` — a smooth Christmas scene; `--events=false` removes it.
+- [ ] `tcal --bg seasons --bg-style pixel` in Ghostty directly, in a tmux pane (with `set -g allow-passthrough on`) and in `tmux display-popup -E -B -w 100% -h 100% "tcal --bg seasons --bg-style pixel"` — a pixel winter scene with a Christmas tree under the text in each.
+- [ ] Quit a pixel run (`q`) — no image is left behind in the terminal or tmux pane.
+- [ ] `tcal --bg seasons --bg-style pixel --bg-time 2026-11-08` — a holiday other than Christmas (Diwali) shows the smooth scene; `--bg-ppc 4` is softer; `--bg-behind 40` fills blank cells outside tmux.
 - [ ] `tcal --bg random` a few times — a different background each launch; none ever draw over the calendar.
 - [ ] `tcal --bg container` in a tall terminal — a shipping container slides along the bottom and hops every bush; shrink the window until the strip would touch the calendar and it disappears.
 - [ ] `tcal --bg seasons --bg-time 2026-12-25` — a Christmas tree with twinkling lights in a corner; `--events=false` removes it.
