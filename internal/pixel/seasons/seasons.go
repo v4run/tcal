@@ -98,6 +98,10 @@ type Scene struct {
 	innerRng *rand.Rand
 	inner    *smoothseasons.Scene
 
+	// now and shown are SetTime's last arguments, for Smooth.
+	now, shown time.Time
+	timed      bool
+
 	leafPts [8][2]float64 // scratch outline, reused every Paint
 }
 
@@ -145,6 +149,7 @@ func (s *Scene) Painting() bool { return !s.handoff }
 // enabled, the holiday to the one active at now, handing off to the smooth
 // scene when that holiday has no pixel art.
 func (s *Scene) SetTime(now, shown time.Time) {
+	s.now, s.shown, s.timed = now, shown, true
 	if se := smoothseasons.SeasonOf(shown.Month()); se != s.season {
 		s.season = se
 		s.reset()
@@ -174,6 +179,22 @@ func (s *Scene) SetTime(now, shown time.Time) {
 	if s.inner != nil {
 		s.inner.SetTime(now, shown)
 	}
+}
+
+// Smooth returns the smooth scene that continues this one: the inner scene
+// used for handoffs, created if need be, sized to the current screen and set
+// to the last time. The caller steps it from then on.
+func (s *Scene) Smooth() scene.Scene {
+	if s.inner == nil {
+		s.inner = smoothseasons.New(s.w, s.h, s.innerRng)
+		if s.events {
+			s.inner.EnableEvents(s.birthday)
+		}
+		if s.timed {
+			s.inner.SetTime(s.now, s.shown)
+		}
+	}
+	return s.inner
 }
 
 // Glyph returns 0 while painting; during a handoff, the smooth scene's glyph.

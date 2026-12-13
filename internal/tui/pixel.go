@@ -169,14 +169,18 @@ func (m Model) pixelFrame() Model {
 }
 
 // pixelFallback replaces a background whose frames are too large to send
-// with the smooth seasons scene, the only pixel background's smooth form,
-// and stops sending frames.
+// with its smooth form and stops sending frames. A scene that can continue
+// itself does; otherwise the smooth style of the same background starts.
 func (m Model) pixelFallback() Model {
 	m.px.writeDelete()
 	m.px = nil
-	o := m.bgOpts
-	o.Style = StyleSmooth
-	m.bg = newScene("seasons", m.state.Width, m.state.Height, o, m.state.Now.Add(m.bgOffset))
+	if f, ok := m.bg.(pixels.Fallbacker); ok {
+		m.bg = f.Smooth()
+	} else {
+		o := m.bgOpts
+		o.Style = StyleSmooth
+		m.bg = newScene(m.bgName, m.state.Width, m.state.Height, o, m.state.Now.Add(m.bgOffset))
+	}
 	m.syncClock()
 	return m
 }

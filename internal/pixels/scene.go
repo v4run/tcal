@@ -11,3 +11,9 @@ type Scene interface {
 	// hands off to glyphs.
 	Painting() bool
 }
+
+// Fallbacker is a Scene that can hand back a smooth scene continuing its own
+// state, for when its frames cannot be sent.
+type Fallbacker interface {
+	Smooth() scene.Scene
+}

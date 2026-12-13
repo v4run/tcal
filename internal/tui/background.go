@@ -156,6 +156,12 @@ func Backgrounds() []string {
 // and an event is active at bgNow it draws from the pool's backgrounds that
 // celebrate it (see celebrates), if any.
 func newScene(name string, w, h int, o BackgroundOptions, bgNow time.Time) scene.Scene {
+	sc, _ := newNamedScene(name, w, h, o, bgNow)
+	return sc
+}
+
+// newNamedScene is newScene that also returns the name it resolved Random to.
+func newNamedScene(name string, w, h int, o BackgroundOptions, bgNow time.Time) (scene.Scene, string) {
 	seed := uint64(time.Now().UnixNano())
 	rng := rand.New(rand.NewPCG(seed, seed>>32))
 	if name == Random {
@@ -164,7 +170,7 @@ func newScene(name string, w, h int, o BackgroundOptions, bgNow time.Time) scene
 			pool = Backgrounds()
 		}
 		if len(pool) == 0 {
-			return nil
+			return nil, name
 		}
 		name = pool[rng.IntN(len(pool))]
 		// On an event day, pick among the backgrounds that celebrate it.
@@ -188,9 +194,9 @@ func newScene(name string, w, h int, o BackgroundOptions, bgNow time.Time) scene
 		}
 	}
 	if !ok {
-		return nil
+		return nil, name
 	}
-	return ctor(w, h, rng, o)
+	return ctor(w, h, rng, o), name
 }
 
 // lifeScene runs Game of Life over the whole screen; a resize reseeds it.

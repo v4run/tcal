@@ -196,3 +196,23 @@ func TestSeasons_ZeroSize(t *testing.T) {
 	s.Paint(&c, emptyBox)
 	_ = c.Export(nil, pixels.Mask{})
 }
+
+func TestSeasons_SmoothContinuesState(t *testing.T) {
+	now := diwali(t)
+	s := New(cols, rows, seed())
+	s.EnableEvents(nil)
+	s.SetTime(now, now)
+	if got := s.Smooth(); got != scene.Scene(s.inner) {
+		t.Errorf("Smooth() = %p, want the handoff inner scene %p", got, s.inner)
+	}
+
+	o := New(cols, rows, seed())
+	o.SetTime(day(time.October, 5), day(time.October, 5))
+	sm, ok := o.Smooth().(*smoothseasons.Scene)
+	if !ok {
+		t.Fatalf("Smooth() is %T, want smooth seasons", o.Smooth())
+	}
+	if sm.Season() != o.Season() {
+		t.Errorf("smooth season %v, want %v", sm.Season(), o.Season())
+	}
+}

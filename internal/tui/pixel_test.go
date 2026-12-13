@@ -339,11 +339,15 @@ func TestPixel_TooLargeFallsBackToSmooth(t *testing.T) {
 		return kitty.Frame(cmds, tmux)
 	}
 	m, rec := pixelModel(80, 24, localDay(time.January, 20), BackgroundOptions{}, PixelOptions{PPC: 8, Tmux: true})
+	want := m.bg.(pixels.Fallbacker).Smooth()
 	for range 30 {
 		m = tickN(m, 1)
 		if m.px == nil {
 			break
 		}
+	}
+	if m.bg != want {
+		t.Errorf("fallback bg %p is not the scene Smooth() returned (%p)", m.bg, want)
 	}
 	if _, ok := m.bg.(*smoothseasons.Scene); !ok {
 		t.Fatalf("after 30 oversized frames bg is %T, want smooth seasons", m.bg)

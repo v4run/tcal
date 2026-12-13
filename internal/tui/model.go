@@ -36,6 +36,8 @@ type Model struct {
 	frame *frameCache
 	// bgOpts is what the background was built with.
 	bgOpts BackgroundOptions
+	// bgName is the background's name, with Random resolved.
+	bgName string
 	// px sends pixel backgrounds as graphics frames; nil unless WithPixel
 	// enabled it.
 	px *pixelState
@@ -93,7 +95,7 @@ func New(state render.State, opts render.Options) Model {
 // background off. Call WithBackgroundTime first: Random consults the
 // shifted time to prefer seasons on event days.
 func (m Model) WithBackground(name string, o BackgroundOptions) Model {
-	m.bg = newScene(name, m.state.Width, m.state.Height, o, m.state.Now.Add(m.bgOffset))
+	m.bg, m.bgName = newNamedScene(name, m.state.Width, m.state.Height, o, m.state.Now.Add(m.bgOffset))
 	m.bgOpts = o
 	m.syncClock()
 	return m
