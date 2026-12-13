@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/v4run/tcal/internal/kitty"
+	pxrain "github.com/v4run/tcal/internal/pixel/rain"
 	pxseasons "github.com/v4run/tcal/internal/pixel/seasons"
 	pxtrees "github.com/v4run/tcal/internal/pixel/trees"
 	"github.com/v4run/tcal/internal/pixels"
@@ -16,6 +17,9 @@ import (
 // pixelBackgrounds holds the pixel style's constructors. A name missing here
 // falls back to its smooth constructor, then to its classic one.
 var pixelBackgrounds = map[string]func(w, h int, rng *rand.Rand, o BackgroundOptions) scene.Scene{
+	"rain": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxrain.New(w, h, rng)
+	},
 	"seasons": func(w, h int, rng *rand.Rand, o BackgroundOptions) scene.Scene {
 		s := pxseasons.New(w, h, rng)
 		if o.Events {

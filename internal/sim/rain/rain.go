@@ -20,6 +20,9 @@ const (
 	// Fall speed in rows per second (0.6-1.05 rows per 70 ms).
 	minSpeed    = 0.6 / 0.07
 	speedSpread = 0.45 / 0.07
+	// MinSpeed and MaxSpeed bound a drop's fall speed, in rows per second.
+	MinSpeed = minSpeed
+	MaxSpeed = minSpeed + speedSpread
 	// MaxWind is the strongest slant, in columns per row fallen.
 	MaxWind  = 1.2
 	easeRate = 0.02
