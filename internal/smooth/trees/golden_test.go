@@ -69,14 +69,22 @@ func TestGolden_Smooth(t *testing.T) {
 			}
 			s.SetTime(tc.now, tc.now)
 			s.Glyph(0, 0, tc.box)
-			for range 300 {
-				s.Step(33 * time.Millisecond)
+			stepN := func(n int) {
+				for range n {
+					s.Step(33 * time.Millisecond)
+				}
+				s.Glyph(0, 0, tc.box)
 			}
-			s.Glyph(0, 0, tc.box)
-			got := frameDump(s)
-			if strings.Trim(got, ".\n ") == "" {
-				t.Fatal("frame is empty")
+			stepN(150)
+			mid := frameDump(s)
+			stepN(150)
+			end := frameDump(s)
+			for _, f := range []string{mid, end} {
+				if strings.Trim(f, ".\n ") == "" {
+					t.Fatal("frame is empty")
+				}
 			}
+			got := "--- t=150 ---\n" + mid + "--- t=300 ---\n" + end
 			golden.Assert(t, "testdata/"+tc.name+".golden", got)
 		})
 	}
