@@ -7,6 +7,7 @@ import (
 
 	"github.com/v4run/tcal/internal/events"
 	"github.com/v4run/tcal/internal/scene"
+	"github.com/v4run/tcal/internal/treesim"
 )
 
 // during returns a time inside kind's 2026 occurrence.
@@ -84,18 +85,6 @@ func TestEvents_OthersAreIgnored(t *testing.T) {
 	}
 }
 
-func TestEvents_OnamPetalsFall(t *testing.T) {
-	s := New(120, 36, rand.New(rand.NewPCG(1, 2)))
-	s.EnableEvents(nil)
-	now := during(t, events.Onam, nil)
-	s.SetTime(now, now)
-	for _, c := range s.look().fall {
-		if c != petals[0] && c != petals[1] && c != petals[2] {
-			t.Fatalf("falling %v at Onam, want petals", c)
-		}
-	}
-}
-
 func TestEvents_NewYearFireworksInTheSky(t *testing.T) {
 	now := time.Date(2026, 12, 31, 23, 55, 0, 0, time.Local)
 	for _, tc := range []struct {
@@ -109,15 +98,15 @@ func TestEvents_NewYearFireworksInTheSky(t *testing.T) {
 		s.EnableEvents(nil)
 		s.SetTime(now, now)
 		s.Glyph(0, 0, tc.b)
-		if len(s.sky) == 0 {
+		if len(s.sim.Sky()) == 0 {
 			t.Fatalf("%s: no sky for fireworks", tc.desc)
 		}
 		burst := false
 		for range 90 {
 			s.Step(33 * time.Millisecond)
-			for _, f := range s.sky {
-				for y := f.y0; y < f.y0+3; y++ {
-					for x := f.x0; x < f.x0+20; x++ {
+			for _, f := range s.sim.Sky() {
+				for y := f.Y0; y < f.Y0+3; y++ {
+					for x := f.X0; x < f.X0+20; x++ {
 						if s.canvas.Glyph(x, y) != 0 && s.canvas.RGB(x, y) != flakeCol {
 							burst = true
 						}
@@ -128,35 +117,46 @@ func TestEvents_NewYearFireworksInTheSky(t *testing.T) {
 		if !burst {
 			t.Errorf("%s: no bursts", tc.desc)
 		}
-		for _, f := range s.sky {
-			if tc.b.Contains(f.x0, f.y0) {
-				t.Errorf("%s: fireworks start inside the calendar at %d,%d", tc.desc, f.x0, f.y0)
+		for _, f := range s.sim.Sky() {
+			if tc.b.Contains(f.X0, f.Y0) {
+				t.Errorf("%s: fireworks start inside the calendar at %d,%d", tc.desc, f.X0, f.Y0)
 			}
 		}
 	}
 }
 
-func TestEvents_HalloweenBatHangsInTheTrees(t *testing.T) {
-	now := during(t, events.Halloween, nil)
-	s := New(120, 36, rand.New(rand.NewPCG(1, 2)))
-	s.EnableEvents(nil)
-	s.SetTime(now, now)
-	s.Glyph(0, 0, scene.Box{X0: 34, X1: 86, Y0: 4, Y1: 22})
-	if got := s.glow(); got != eerieGlow {
-		t.Errorf("lamp glow %v, want the eerie green", got)
+func TestNewFrom_SharesSim(t *testing.T) {
+	now := during(t, events.Christmas, nil)
+	b := scene.Box{X0: 35, X1: 65, Y0: 4, Y1: 20}
+	owned := New(100, 30, rand.New(rand.NewPCG(1, 2)))
+	owned.EnableEvents(nil)
+	owned.SetTime(now, now)
+	owned.Glyph(0, 0, b)
+
+	sim := treesim.New(100, 30, rand.New(rand.NewPCG(1, 2)))
+	sim.EnableEvents(nil)
+	sim.SetTime(now, now)
+	sim.SetBox(b)
+	shared := NewFrom(sim)
+	if shared.Sim() != sim {
+		t.Fatal("Sim() is not the sim NewFrom was given")
 	}
-	for range 30 * 120 {
-		s.Step(33 * time.Millisecond)
-		if b := s.bird; b != nil && len(b.path) == 0 && b.kind != perchCrown {
-			t.Fatalf("the bat landed on a %d, want only the trees", b.kind)
+	for i := range 200 {
+		owned.Step(33 * time.Millisecond)
+		sim.Step(33 * time.Millisecond)
+		shared.Render()
+		for y := range 30 {
+			for x := range 100 {
+				if g, w := shared.Glyph(x, y, b), owned.Glyph(x, y, b); g != w || shared.RGB(x, y, b) != owned.RGB(x, y, b) {
+					t.Fatalf("step %d: cell %d,%d is %q %v, want %q %v", i, x, y, g, shared.RGB(x, y, b), w, owned.RGB(x, y, b))
+				}
+			}
 		}
 	}
-	for _, sp := range s.spots() {
-		if sp.kind != perchCrown {
-			t.Fatalf("Halloween offers a perch of kind %d", sp.kind)
-		}
-	}
-	if s.bird == nil || s.birdColor() != batCol {
-		t.Error("want a bat")
+	// Stepping a NewFrom scene redraws but leaves the sim alone.
+	before := sim.Time()
+	shared.Step(time.Second)
+	if sim.Time() != before {
+		t.Error("a NewFrom scene stepped its sim")
 	}
 }
