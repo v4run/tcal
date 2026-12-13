@@ -318,3 +318,49 @@ func TestPixelSky_CloudRimNearSun(t *testing.T) {
 		t.Errorf("rim strength far away %.3f, want 0", far)
 	}
 }
+
+// bbox is the bounding box of the pixels of a w-pixel-wide image whose
+// alpha is at least floor.
+func bbox(img []byte, w int, floor byte) (x0, y0, x1, y1 int) {
+	x0, y0 = w, len(img)/4/w
+	for i := 3; i < len(img); i += 4 {
+		if img[i] >= floor {
+			x, y := (i/4)%w, (i/4)/w
+			x0, y0 = min(x0, x), min(y0, y)
+			x1, y1 = max(x1, x+1), max(y1, y+1)
+		}
+	}
+	return x0, y0, x1, y1
+}
+
+// TestPixelSky_SunRoundOnTallCells checks that on cells taller than 1:2
+// (15×38, as some terminals have) the sun is round, not an upright oval:
+// its disc and its whole lit extent, halo and rays included, are about as
+// tall as they are wide.
+func TestPixelSky_SunRoundOnTallCells(t *testing.T) {
+	const cols, rows = 120, 45
+	const cw, ch = 8, 8 * 38.0 / 15
+	s := New(cols, rows, seed())
+	s.SetTime(noon, noon)
+	steps(s, time.Second)
+	s.Sim().ClearClouds()
+	var c pixels.Canvas
+	c.Reset(cols, rows, cw, ch)
+	s.Paint(&c, emptyBox)
+	w, _ := c.Size()
+	img := c.Export(nil, pixels.Mask{})
+	for _, tc := range []struct {
+		name  string
+		floor byte
+	}{{"disc", 150}, {"lit", 1}} {
+		x0, y0, x1, y1 := bbox(img, w, tc.floor)
+		bw, bh := float64(x1-x0), float64(y1-y0)
+		if bw <= 0 || bh <= 0 {
+			t.Fatalf("%s: nothing painted", tc.name)
+		}
+		t.Logf("%s: %v×%v px", tc.name, bw, bh)
+		if r := bh / bw; r < 0.9 || r > 1.1 {
+			t.Errorf("%s: %v×%v px, height/width %.2f, want within 10%% of 1", tc.name, bw, bh, r)
+		}
+	}
+}

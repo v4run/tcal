@@ -122,7 +122,8 @@ func (s *Scene) Paint(c *pixels.Canvas, _ scene.Box) {
 		return
 	}
 	cw, ch := c.Cell()
-	p := painter{c: c, dx: cw / 2, dy: ch / 4, limit: float64(s.sim.Limit()) * ch / 4}
+	dx, dy := cw/2, ch/4
+	p := painter{c: c, dx: dx, dy: dy, r: min(dx, dy), limit: float64(s.sim.Limit()) * ch / 4}
 	now := s.sim.Now()
 	if skysim.IsDay(now) {
 		s.paintDay(&p, now)
@@ -135,6 +136,7 @@ func (s *Scene) Paint(c *pixels.Canvas, _ scene.Box) {
 type painter struct {
 	c          *pixels.Canvas
 	dx, dy     float64 // a dot's size in pixels
+	r          float64 // the pixels per dot of round things' radii, so they stay round on any cell
 	limit      float64
 	sunX, sunY float64   // the sun's centre in dots, for the clouds' rims
 	sunCol     scene.RGB // and its tint
@@ -148,15 +150,15 @@ func (p *painter) px(x, y float64) (float64, float64) { return x * p.dx, y * p.d
 // included, before it touches the limit.
 func (p *painter) room(y float64) float64 { return p.limit - y - 1 }
 
-// glow is a soft light of radius r dots at dot point (x, y), squashed
-// vertically where it would cross the limit.
+// glow is a round soft light of radius r dots at dot point (x, y),
+// squashed vertically where it would cross the limit.
 func (p *painter) glow(x, y, r float64, col scene.RGB, a float64) {
 	X, Y := p.px(x, y)
-	ry := min(r*p.dy, p.limit-Y)
+	ry := min(r*p.r, p.limit-Y)
 	if ry <= 0 {
 		return
 	}
-	p.c.Glow(X, Y, r*p.dx, ry, col, a)
+	p.c.Glow(X, Y, r*p.r, ry, col, a)
 }
 
 // sunColour is the sun's tint at t: warm near the horizon, yellow by noon,
@@ -190,9 +192,9 @@ func (s *Scene) paintDay(p *painter, now time.Time) {
 			in, a = rayOut-1.5, 0.3
 		}
 		ux, uy := math.Cos(ang), math.Sin(ang) // in dots, as smooth's reach
-		x0, y0 := X+ux*in*p.dx, Y+uy*in*p.dy
-		x1, y1 := X+ux*out*p.dx, Y+uy*out*p.dy
-		r := rayWidth * p.dx
+		x0, y0 := X+ux*in*p.r, Y+uy*in*p.r
+		x1, y1 := X+ux*out*p.r, Y+uy*out*p.r
+		r := rayWidth * p.r
 		// Keep the lower rays' tips above the limit.
 		if lim := p.limit - 1 - r; y1 > lim {
 			if y0 >= lim {
@@ -205,10 +207,10 @@ func (s *Scene) paintDay(p *painter, now time.Time) {
 	}
 
 	// The disc: smooth's radius, with a paler core.
-	R := sunRadius
-	p.c.Ellipse(X, Y, R*p.dx, R*p.dy, 0, col, 1)
-	p.c.Ellipse(X, Y-0.4*p.dy, 0.7*R*p.dx, 0.7*R*p.dy, 0, art.Lerp(col, sunCore, 0.5), 0.55)
-	p.glow(cx, cy, R*0.9, sunCore, 0.3)
+	R := sunRadius * p.r
+	p.c.Disc(X, Y, R, col, 1)
+	p.c.Disc(X, Y-0.4*p.r, 0.7*R, art.Lerp(col, sunCore, 0.5), 0.55)
+	p.glow(cx, cy, sunRadius*0.9, sunCore, 0.3)
 
 	for i, cl := range s.sim.Clouds() {
 		paintCloud(p, cl.Shape, float64(s.sim.CloudDot(i)), float64(cl.Y))
@@ -308,7 +310,7 @@ func (s *Scene) paintNight(p *painter, now time.Time) {
 	cx, cy := mx+md/2, my+md/2
 	p.glow(cx, cy, moonHaloR, moonHalo, 0.12+0.25*illum)
 	X, Y := p.px(cx, cy)
-	rx, ry := md/2*p.dx, md/2*p.dy
+	rx, ry := md/2*p.r, md/2*p.r
 	// The dark limb, faintly in earthshine, then the lit part on top.
 	p.c.Ellipse(X, Y, rx, ry, 0, moonDark, 0.35)
 	s.pts = moonLit(s.pts[:0], phase, X, Y, rx, ry)
