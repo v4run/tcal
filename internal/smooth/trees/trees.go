@@ -83,6 +83,16 @@ func NewFrom(sim *treesim.Sim) *Scene {
 // Sim is the simulation the scene draws.
 func (s *Scene) Sim() *treesim.Sim { return s.sim }
 
+// Own makes a scene from NewFrom the owner of its sim: from then on its
+// Step, SetTime and Resize step, time and resize the sim too, as a scene
+// from New does. Whoever owned the sim before must stop driving it. The
+// pixel trees scene uses this to hand its sim over when it falls back to
+// braille.
+func (s *Scene) Own() {
+	s.own = true
+	s.Render()
+}
+
 // Celebrates reports whether the scene has a way to mark the event.
 func Celebrates(k events.Kind) bool { return treesim.Celebrates(k) }
 
@@ -112,11 +122,13 @@ func (s *Scene) Interval() time.Duration { return step }
 func (s *Scene) Tick() { s.Step(step) }
 
 // Step advances the animation by dt. A scene from NewFrom leaves stepping
-// to the sim's owner and only redraws.
+// to the sim's owner and only redraws, at the sim's current size.
 func (s *Scene) Step(dt time.Duration) {
-	if s.own {
-		s.sim.Step(dt)
+	if !s.own {
+		s.Render()
+		return
 	}
+	s.sim.Step(dt)
 	s.render()
 }
 
