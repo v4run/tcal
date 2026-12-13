@@ -141,7 +141,11 @@ func run(args []string, stdout, stderr *os.File) error {
 	}
 	if pixel {
 		po := rc.pixel
-		po.CellSize = cellSize(os.Stdout)
+		var fallback func() (float64, float64)
+		if po.Tmux {
+			fallback = tmuxCellSize(kitty.RunTmux)
+		}
+		po.CellSize = cellSize(os.Stdout, fallback)
 		model = model.WithPixel(sw, po)
 	}
 	prog := tea.NewProgram(model, progOpts...)
