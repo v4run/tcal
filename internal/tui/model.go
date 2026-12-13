@@ -34,6 +34,13 @@ type Model struct {
 	bgLast time.Time
 	// frame caches render.Frame between state changes; nil disables it.
 	frame *frameCache
+	// bgOpts is what the background was built with.
+	bgOpts BackgroundOptions
+	// bgName is the background's name, with Random resolved.
+	bgName string
+	// px sends pixel backgrounds as graphics frames; nil unless WithPixel
+	// enabled it.
+	px *pixelState
 }
 
 // maxStep caps the time a Stepper scene advances in one tick, so a
@@ -88,7 +95,8 @@ func New(state render.State, opts render.Options) Model {
 // background off. Call WithBackgroundTime first: Random consults the
 // shifted time to prefer seasons on event days.
 func (m Model) WithBackground(name string, o BackgroundOptions) Model {
-	m.bg = newScene(name, m.state.Width, m.state.Height, o, m.state.Now.Add(m.bgOffset))
+	m.bg, m.bgName = newNamedScene(name, m.state.Width, m.state.Height, o, m.state.Now.Add(m.bgOffset))
+	m.bgOpts = o
 	m.syncClock()
 	return m
 }
@@ -165,6 +173,10 @@ func (m Model) Init() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	next.syncClock()
+	if _, ok := msg.(bgTickMsg); ok {
+		// After syncClock, so the frame shows the date now on screen.
+		next = next.pixelFrame()
+	}
 	return next, cmd
 }
 
@@ -205,6 +217,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
+		if m.px != nil {
+			// Ticks can still arrive before the program stops; with px
+			// gone they send nothing.
+			m.px.deleteImage()
+			m.px = nil
+		}
 		return m, tea.Quit
 	case "h", "left":
 		m = m.page(-1)
@@ -295,7 +313,7 @@ func daysBetween(a, b time.Time) int {
 func (m Model) View() string {
 	out := m.calendarFrame()
 	if m.bg != nil {
-		out = overlay(out, m.bg, m.state.Width, m.state.Height, bgPaint{style: m.bgStyle(), mode: m.bgMode, bg: m.bgRGB, behind: m.bgBehind})
+		out = overlay(out, m.bg, m.state.Width, m.state.Height, bgPaint{style: m.bgStyle(), mode: m.bgMode, bg: m.bgRGB, behind: m.bgBehind, placeholders: m.placeholders()})
 	}
 	return out
 }

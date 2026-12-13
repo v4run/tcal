@@ -1,14 +1,19 @@
 package tui
 
 import (
+	"bytes"
 	"io"
 	"os"
+	"runtime"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/charmbracelet/x/term"
 )
 
 var _ term.File = (*syncFile)(nil)
+var _ GraphicsWriter = (*syncFile)(nil)
 
 func syncPipe(t *testing.T) (*syncFile, *os.File) {
 	t.Helper()
@@ -66,5 +71,73 @@ func TestSyncWriter_KeepsFd(t *testing.T) {
 	w, _ := syncPipe(t)
 	if w.Fd() != w.File.Fd() {
 		t.Errorf("Fd = %d, want %d", w.Fd(), w.File.Fd())
+	}
+}
+
+func TestSyncWriter_GraphicsWrittenRaw(t *testing.T) {
+	w, r := syncPipe(t)
+	if err := w.WriteGraphics([]byte("G")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readN(t, r, 1); got != "G" {
+		t.Errorf("got %q, want %q", got, "G")
+	}
+}
+
+// chunkWriter splits every Write into small pieces and yields between them,
+// like a terminal fd whose writes are partial; without the syncFile mutex,
+// concurrent writers interleave.
+type chunkWriter struct{ w io.Writer }
+
+func (c chunkWriter) Write(p []byte) (int, error) {
+	for off := 0; off < len(p); off += 4096 {
+		end := min(off+4096, len(p))
+		if _, err := c.w.Write(p[off:end]); err != nil {
+			return off, err
+		}
+		runtime.Gosched()
+	}
+	return len(p), nil
+}
+
+func TestSyncWriter_NoInterleave(t *testing.T) {
+	var sink bytes.Buffer
+	w := NewSyncWriter(os.Stdout)
+	w.out = chunkWriter{&sink}
+	const iters = 40
+	const body = 256 << 10
+	gfx := []byte("\x1b_G" + strings.Repeat("x", body) + "\x1b\\")
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iters; i++ {
+			if _, err := w.Write([]byte("TEXT")); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iters; i++ {
+			if err := w.WriteGraphics(gfx); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	out := sink.String()
+
+	if c := strings.Count(out, string(gfx)); c != iters {
+		t.Errorf("intact graphics frames = %d, want %d (interleaved)", c, iters)
+	}
+	if c := strings.Count(out, syncBegin+"TEXT"+syncEnd); c != iters {
+		t.Errorf("intact text flushes = %d, want %d", c, iters)
+	}
+	if want := iters*len(gfx) + iters*len(syncBegin+"TEXT"+syncEnd); len(out) != want {
+		t.Errorf("len = %d, want %d", len(out), want)
 	}
 }

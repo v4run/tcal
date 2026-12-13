@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/v4run/tcal/internal/config"
 	"github.com/v4run/tcal/internal/events"
+	"github.com/v4run/tcal/internal/kitty"
 	"github.com/v4run/tcal/internal/palette"
 	"github.com/v4run/tcal/internal/printout"
 	"github.com/v4run/tcal/internal/render"
@@ -62,11 +64,20 @@ type runConfig struct {
 	// bgBehind is the background's opacity behind the calendar, 0 to 100.
 	bgBehind int
 	bgTime   *time.Time // nil when --bg-time is unset
-	// bgStyle is tui.StyleClassic or tui.StyleSmooth (also in bgOpts.Style).
+	// bgStyle is the resolved style (also in bgOpts.Style): a requested
+	// pixel style that cannot be drawn has already become smooth.
 	bgStyle string
 	// bgPalette is the colour depth for true-colour backgrounds.
 	bgPalette palette.Mode
+	// bgPPC is pixels per cell column for the pixel style.
+	bgPPC int
+	// pixel is set (PPC > 0) only when the pixel style is active.
+	pixel tui.PixelOptions
 }
+
+// detectKitty reports whether the terminal draws kitty graphics; tests
+// replace it. It is consulted only for --bg-style pixel.
+var detectKitty = func() kitty.Support { return kitty.Detect(getenv, kitty.RunTmux) }
 
 // getenv reads the environment; tests replace it.
 var getenv = os.Getenv
@@ -94,6 +105,7 @@ func run(args []string, stdout, stderr *os.File) error {
 	}
 
 	rc.state.Width, rc.state.Height = currentTermSize(stdout)
+	pixel := rc.bgStyle == tui.StylePixel
 	model := tui.New(rc.state, rc.opts)
 	// The background time must be set first: Random consults it.
 	if rc.bgTime != nil {
@@ -111,18 +123,37 @@ func run(args []string, stdout, stderr *os.File) error {
 		// Only smooth, coloured output needs it; the query would change
 		// classic startup.
 		termBg := palette.Dark
-		if rc.bgStyle == tui.StyleSmooth && !rc.bgMono && rc.opts.Color && !lipgloss.HasDarkBackground() {
+		if (rc.bgStyle == tui.StyleSmooth || pixel) && !rc.bgMono && rc.opts.Color && !lipgloss.HasDarkBackground() {
 			termBg = palette.Light
 		}
 		model = model.WithBackgroundPalette(rc.bgPalette, termBg)
 	}
 	progOpts := []tea.ProgramOption{tea.WithAltScreen()}
-	if rc.bgStyle == tui.StyleSmooth {
+	var sw interface {
+		tui.GraphicsWriter
+		io.Writer
+	}
+	if rc.bgStyle == tui.StyleSmooth || pixel {
 		// Bubble Tea v1.3.10 never emits DEC 2026; bracket each frame flush.
-		progOpts = append(progOpts, tea.WithOutput(tui.NewSyncWriter(os.Stdout)))
+		s := tui.NewSyncWriter(os.Stdout)
+		sw = s
+		progOpts = append(progOpts, tea.WithOutput(s))
+	}
+	if pixel {
+		po := rc.pixel
+		po.CellSize = cellSize(os.Stdout)
+		model = model.WithPixel(sw, po)
 	}
 	prog := tea.NewProgram(model, progOpts...)
 	_, err = prog.Run()
+	if pixel {
+		// Backstop: remove the images even if the model did not get to.
+		var del bytes.Buffer
+		kitty.Delete(&del)
+		if frame, ferr := kitty.Frame(del.Bytes(), rc.pixel.Tmux); ferr == nil {
+			_ = sw.WriteGraphics(frame)
+		}
+	}
 	return err
 }
 
@@ -150,6 +181,7 @@ func configure(args []string, stderr io.Writer, now time.Time) (runConfig, error
 	bgS := fs.String("bg", "none", "ambient background in live mode: none|random|"+strings.Join(tui.Backgrounds(), "|"))
 	bgStyleS := fs.String("bg-style", tui.StyleClassic, "background style: "+strings.Join(tui.Styles(), "|"))
 	bgPaletteS := fs.String("bg-palette", "auto", "background colors: auto|truecolor|ansi")
+	bgPPCFlag := fs.Int("bg-ppc", 8, "pixels per cell column for --bg-style pixel (2-32)")
 	bgBehind := fs.Int("bg-behind", 0, "background opacity behind the calendar and clock, 0-100 (0 = off); [ and ] change it live")
 	bgColor := fs.Bool("bg-color", true, "tint the background; false draws it dim in the foreground color")
 	bgTimeS := fs.String("bg-time", "", "time seen by time-aware backgrounds: HH:MM, YYYY-MM-DD or YYYY-MM-DDTHH:MM")
@@ -210,6 +242,7 @@ func configure(args []string, stderr io.Writer, now time.Time) (runConfig, error
 		"bg-color":     func(s string) error { _, err := strconv.ParseBool(s); return err },
 		"events":       func(s string) error { _, err := strconv.ParseBool(s); return err },
 		"months":       func(s string) error { _, err := strconv.Atoi(s); return err },
+		"bg-ppc":       func(s string) error { _, err := parseBgPPC(s); return err },
 		"bg-behind":    func(s string) error { _, err := parseBgBehind(s); return err },
 		"width":        func(s string) error { _, err := strconv.Atoi(s); return err },
 	}
@@ -242,6 +275,10 @@ func configure(args []string, stderr io.Writer, now time.Time) (runConfig, error
 		return runConfig{}, err
 	}
 	if _, err := parseBgBehind(strconv.Itoa(*bgBehind)); err != nil {
+		return runConfig{}, err
+	}
+	bgPPC, err := parseBgPPC(strconv.Itoa(*bgPPCFlag))
+	if err != nil {
 		return runConfig{}, err
 	}
 	bgOpts := tui.BackgroundOptions{Events: *showEvents, Style: bgStyle}
@@ -299,6 +336,23 @@ func configure(args []string, stderr io.Writer, now time.Time) (runConfig, error
 		}
 	}
 
+	var pixel tui.PixelOptions
+	if bgStyle == tui.StylePixel {
+		// Pixel needs a kitty-graphics terminal, colour, a tinted background
+		// and a palette not forced to ANSI; otherwise draw it smooth.
+		mode, auto, _ := palette.Parse(*bgPaletteS)
+		support := detectKitty()
+		if support.OK && opts.Color && *bgColor && (auto || mode != palette.ANSI) {
+			if auto {
+				bgPalette = palette.TrueColor
+			}
+			pixel = tui.PixelOptions{PPC: bgPPC, Tmux: support.Tmux}
+		} else {
+			bgStyle = tui.StyleSmooth
+			bgOpts.Style = bgStyle
+		}
+	}
+
 	return runConfig{
 		state:    state,
 		opts:     opts,
@@ -312,6 +366,8 @@ func configure(args []string, stderr io.Writer, now time.Time) (runConfig, error
 
 		bgStyle:   bgStyle,
 		bgPalette: bgPalette,
+		bgPPC:     bgPPC,
+		pixel:     pixel,
 	}, nil
 }
 
@@ -503,6 +559,14 @@ func parseBgStyle(s string) (string, error) {
 		return l, nil
 	}
 	return "", fmt.Errorf("unknown --bg-style %q (expected %s)", s, strings.Join(tui.Styles(), "|"))
+}
+
+func parseBgPPC(s string) (int, error) {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 2 || n > 32 {
+		return 0, fmt.Errorf("invalid --bg-ppc %q (expected 2-32)", s)
+	}
+	return n, nil
 }
 
 // parseBgPalette parses --bg-palette; auto detects true colour from

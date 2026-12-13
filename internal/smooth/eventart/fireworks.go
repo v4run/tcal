@@ -3,6 +3,7 @@ package eventart
 import (
 	"math"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/v4run/tcal/internal/dots"
@@ -174,4 +175,57 @@ func (f *Fireworks) Glows() []Glow {
 		out = append(out, Glow{X: b.x, R: 2 * b.r, Col: b.col, K: max(k, 0)})
 	}
 	return out
+}
+
+// The smooth arts' firework palettes, as copies for other renderers to use.
+var (
+	NewYearCols = slices.Clone(nyCols)
+	DiwaliCols  = slices.Clone(diwaliCols)
+)
+
+// NewFireworksColors returns fireworks in the given colours with bursts at
+// most maxR rows in radius.
+func NewFireworksColors(rng *rand.Rand, maxR float64, cols ...scene.RGB) *Fireworks {
+	return &Fireworks{newFireworks(rng, maxR, cols...)}
+}
+
+// Burst is a read-only view of one burst, carrying everything draw reads,
+// for another renderer to draw it the same way.
+type Burst struct {
+	X, Y, R float64   // centre in cells of the area, and full radius in rows (2R columns)
+	Spin    float64   // angle of spark 0, radians
+	Col     scene.RGB // the burst's colour
+	Grow    float64   // fraction of R the sparks have reached, eased; 1 once grown
+	Fade    float64   // 0 until grown, then rising to 1 as the sparks thin out
+	Droop   float64   // rows the sparks have fallen
+	Sparks  int       // spark count; spark i is at Spin + 2πi/Sparks and gone once Fade ≥ 1-frac(i·golden)
+	Flash   bool      // the centre dot shows: the burst was just launched
+}
+
+// Bursts lists the bursts in the sky, oldest first.
+func (f *Fireworks) Bursts() []Burst {
+	fw := f.fw
+	out := make([]Burst, 0, len(fw.bursts))
+	for _, b := range fw.bursts {
+		fade := 0.0
+		if fw.fade > 0 && b.age > fw.grow {
+			fade = min(float64(b.age-fw.grow)/float64(fw.fade), 1)
+		}
+		n := 12
+		if b.r > 1.5 {
+			n = 16
+		}
+		out = append(out, Burst{
+			X: b.x, Y: b.y, R: b.r, Spin: b.spin, Col: b.col,
+			Grow: fw.ease(b.age), Fade: fade, Droop: fw.droop(b.age),
+			Sparks: n, Flash: b.age < fwFlash,
+		})
+	}
+	return out
+}
+
+// SparkGone reports whether spark i has faded out at fade, as draw decides.
+func SparkGone(i int, fade float64) bool {
+	_, keep := math.Modf(float64(i) * golden)
+	return fade >= 1-keep
 }

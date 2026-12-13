@@ -18,14 +18,17 @@ import (
 )
 
 // Background styles. Classic draws one glyph per cell in the 16-colour
-// palette; smooth draws braille dots in true colour at about 30 fps.
+// palette; smooth draws braille dots in true colour at about 30 fps; pixel
+// draws an image through the kitty graphics protocol, where a scene has a
+// pixel version, and is smooth otherwise.
 const (
 	StyleClassic = "classic"
 	StyleSmooth  = "smooth"
+	StylePixel   = "pixel"
 )
 
 // Styles returns the background style names, default first.
-func Styles() []string { return []string{StyleClassic, StyleSmooth} }
+func Styles() []string { return []string{StyleClassic, StyleSmooth, StylePixel} }
 
 // keepFactor is how much of a true-colour scene's colour survives blending
 // toward the terminal background. True-colour cells are not also drawn
