@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/v4run/tcal/internal/events"
+	"github.com/v4run/tcal/internal/kitty"
 	"github.com/v4run/tcal/internal/palette"
 	"github.com/v4run/tcal/internal/render"
 	"github.com/v4run/tcal/internal/tui"
@@ -340,5 +341,145 @@ func TestParseColors(t *testing.T) {
 		if (err == nil) != tc.ok || got != tc.want {
 			t.Errorf("parseColors(%q) = %+v, %v; want %+v, ok=%v", tc.in, got, err, tc.want, tc.ok)
 		}
+	}
+}
+
+// fakeKitty replaces detectKitty for one test.
+func fakeKitty(t *testing.T, s kitty.Support) {
+	t.Helper()
+	orig := detectKitty
+	detectKitty = func() kitty.Support { return s }
+	t.Cleanup(func() { detectKitty = orig })
+}
+
+func TestConfigure_BgPPCDefault(t *testing.T) {
+	emptyXDG(t)
+	rc, err := configure(nil, io.Discard, cfgNow)
+	if err != nil || rc.bgPPC != 8 {
+		t.Errorf("got %d, %v; want 8", rc.bgPPC, err)
+	}
+}
+
+func TestConfigure_BgPPCRange(t *testing.T) {
+	emptyXDG(t)
+	for _, bad := range []string{"1", "33"} {
+		_, err := configure([]string{"--bg-ppc", bad}, io.Discard, cfgNow)
+		if err == nil || !strings.Contains(err.Error(), `--bg-ppc "`+bad+`"`) {
+			t.Errorf("%s: got %v, want range error", bad, err)
+		}
+	}
+	for _, ok := range []string{"2", "32"} {
+		if _, err := configure([]string{"--bg-ppc", ok}, io.Discard, cfgNow); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+}
+
+func TestConfigure_BgPPCFromConfig(t *testing.T) {
+	p := writeCfg(t, "bg-ppc = 12\n")
+	rc, err := configure([]string{"--config", p}, io.Discard, cfgNow)
+	if err != nil || rc.bgPPC != 12 {
+		t.Errorf("config: got %d, %v; want 12", rc.bgPPC, err)
+	}
+	rc, err = configure([]string{"--config", p, "--bg-ppc", "6"}, io.Discard, cfgNow)
+	if err != nil || rc.bgPPC != 6 {
+		t.Errorf("flag: got %d, %v; want 6", rc.bgPPC, err)
+	}
+	bad := writeCfg(t, "bg-ppc = 40\n")
+	if _, err := configure([]string{"--config", bad}, io.Discard, cfgNow); err == nil || !strings.Contains(err.Error(), bad) {
+		t.Errorf("bad config: got %v", err)
+	}
+}
+
+func TestConfigure_PixelKeptWhenSupported(t *testing.T) {
+	emptyXDG(t)
+	fakeEnv(t, map[string]string{})
+	fakeKitty(t, kitty.Support{OK: true})
+	rc, err := configure([]string{"--bg", "seasons", "--bg-style", "pixel"}, io.Discard, cfgNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.bgStyle != tui.StylePixel || rc.bgOpts.Style != tui.StylePixel {
+		t.Errorf("style %q / %q, want pixel", rc.bgStyle, rc.bgOpts.Style)
+	}
+	if rc.bgPalette != palette.TrueColor {
+		t.Errorf("palette %v, want TrueColor", rc.bgPalette)
+	}
+	if rc.pixel.PPC != 8 || rc.pixel.Tmux {
+		t.Errorf("pixel %+v", rc.pixel)
+	}
+}
+
+func TestConfigure_PixelFallsBack(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		env  map[string]string
+		sup  kitty.Support
+	}{
+		{"unsupported", nil, nil, kitty.Support{}},
+		{"no-color flag", []string{"--no-color"}, nil, kitty.Support{OK: true}},
+		{"NO_COLOR", nil, map[string]string{"NO_COLOR": "1"}, kitty.Support{OK: true}},
+		{"bg-color false", []string{"--bg-color=false"}, nil, kitty.Support{OK: true}},
+		{"explicit ansi", []string{"--bg-palette", "ansi"}, nil, kitty.Support{OK: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			emptyXDG(t)
+			env := tc.env
+			if env == nil {
+				env = map[string]string{}
+			}
+			fakeEnv(t, env)
+			fakeKitty(t, tc.sup)
+			base := append([]string{"--bg", "seasons"}, tc.args...)
+			rc, err := configure(append(base, "--bg-style", "pixel"), io.Discard, cfgNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := configure(append(base, "--bg-style", "smooth"), io.Discard, cfgNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rc.bgStyle != tui.StyleSmooth || rc.bgOpts.Style != tui.StyleSmooth {
+				t.Errorf("style %q / %q, want smooth", rc.bgStyle, rc.bgOpts.Style)
+			}
+			if rc.bgPalette != want.bgPalette {
+				t.Errorf("palette %v, want %v", rc.bgPalette, want.bgPalette)
+			}
+			if rc.pixel.PPC != 0 {
+				t.Errorf("pixel options set while off: %+v", rc.pixel)
+			}
+		})
+	}
+}
+
+func TestConfigure_PixelTmuxFlag(t *testing.T) {
+	emptyXDG(t)
+	fakeEnv(t, map[string]string{})
+	fakeKitty(t, kitty.Support{OK: true, Tmux: true})
+	rc, err := configure([]string{"--bg-style", "pixel"}, io.Discard, cfgNow)
+	if err != nil || !rc.pixel.Tmux {
+		t.Errorf("got %+v, %v; want Tmux", rc.pixel, err)
+	}
+}
+
+func TestConfigure_DetectOnlyForPixel(t *testing.T) {
+	emptyXDG(t)
+	orig := detectKitty
+	detectKitty = func() kitty.Support { t.Error("detectKitty called"); return kitty.Support{} }
+	t.Cleanup(func() { detectKitty = orig })
+	for _, s := range []string{"classic", "smooth"} {
+		if _, err := configure([]string{"--bg-style", s}, io.Discard, cfgNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestConfigure_BgStyleListsPixel(t *testing.T) {
+	emptyXDG(t)
+	_, err := configure([]string{"--bg-style", "nope"}, io.Discard, cfgNow)
+	if err == nil || !strings.Contains(err.Error(), "classic|smooth|pixel") {
+		t.Errorf("got %v", err)
 	}
 }

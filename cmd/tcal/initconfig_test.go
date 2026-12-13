@@ -119,3 +119,19 @@ func configKeys(t *testing.T) []string {
 	}
 	return keys
 }
+
+func TestInitConfig_WritesBgPPC(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	var w configWritten
+	if _, err := configure([]string{"--init-config"}, io.Discard, cfgNow); !errors.As(err, &w) {
+		t.Fatalf("--init-config: %v", err)
+	}
+	b, err := os.ReadFile(w.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "bg-ppc = 8\n") {
+		t.Errorf("template lacks bg-ppc = 8:\n%s", b)
+	}
+}
