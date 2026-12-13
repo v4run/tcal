@@ -6,9 +6,9 @@ import (
 	"encoding/base64"
 	"io"
 	"math"
+	"math/rand/v2"
 	"reflect"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +22,7 @@ import (
 	"github.com/v4run/tcal/internal/events"
 	"github.com/v4run/tcal/internal/kitty"
 	pxeventart "github.com/v4run/tcal/internal/pixel/eventart"
+	pxseasons "github.com/v4run/tcal/internal/pixel/seasons"
 	pxtrees "github.com/v4run/tcal/internal/pixel/trees"
 	"github.com/v4run/tcal/internal/pixels"
 	smoothseasons "github.com/v4run/tcal/internal/smooth/seasons"
@@ -297,12 +298,19 @@ func TestPixel_ZeroSizeSendsNothing(t *testing.T) {
 	}
 }
 
-// handoff2026 returns a moment in 2026 whose active holiday has no pixel
-// seasons art yet, so pixel seasons hands off to smooth, and that holiday.
+// handoff2026 makes Diwali's pixel art unavailable, so pixel seasons hands
+// off to smooth there, and returns a moment inside Diwali 2026 and its kind.
 func handoff2026(t *testing.T) (time.Time, events.Kind) {
 	t.Helper()
+	old := pxeventart.New
+	t.Cleanup(pxseasons.SetArtForTest(func(k events.Kind, r *rand.Rand) pxeventart.Art {
+		if k == events.Diwali {
+			return nil
+		}
+		return old(k, r)
+	}))
 	for _, o := range events.Occurrences(2026, nil) {
-		if slices.Contains(pxeventart.Kinds(), o.Kind) {
+		if o.Kind != events.Diwali {
 			continue
 		}
 		now := o.Start.Add(12 * time.Hour)
@@ -310,7 +318,7 @@ func handoff2026(t *testing.T) (time.Time, events.Kind) {
 			return now, o.Kind
 		}
 	}
-	t.Skip("every 2026 holiday has pixel seasons art; nothing hands off")
+	t.Fatal("no Diwali in 2026")
 	return time.Time{}, 0
 }
 

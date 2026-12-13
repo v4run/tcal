@@ -25,6 +25,20 @@ var (
 	_ scene.TrueColored = (*Scene)(nil)
 )
 
+// newArt makes the pixel art for a holiday, nil if it has none. A variable so
+// tests can force the handoff to smooth seasons, which no known holiday needs
+// now but a future one without pixel art would.
+var newArt = eventart.New
+
+// SetArtForTest replaces the art constructor and returns a function that
+// restores it. It exists only so other packages' tests can force a handoff;
+// do not call it elsewhere.
+func SetArtForTest(f func(events.Kind, *rand.Rand) eventart.Art) (restore func()) {
+	old := newArt
+	newArt = f
+	return func() { newArt = old }
+}
+
 const step = 33 * time.Millisecond
 
 // Particle density and motion, copied from internal/smooth/seasons so both
@@ -162,7 +176,7 @@ func (s *Scene) SetTime(now, shown time.Time) {
 		s.event, s.hasEvent = occ.Kind, ok
 		s.art = nil
 		if ok {
-			s.art = eventart.New(occ.Kind, rand.New(rand.NewPCG(s.rng.Uint64(), s.rng.Uint64())))
+			s.art = newArt(occ.Kind, rand.New(rand.NewPCG(s.rng.Uint64(), s.rng.Uint64())))
 		}
 		if s.art != nil {
 			s.art.Resize(s.w, s.h)
