@@ -27,6 +27,7 @@ import (
 	"github.com/v4run/tcal/internal/pixels"
 	smoothseasons "github.com/v4run/tcal/internal/smooth/seasons"
 	smoothtrees "github.com/v4run/tcal/internal/smooth/trees"
+	"github.com/v4run/tcal/internal/treesim"
 )
 
 // recorder is a GraphicsWriter that keeps a copy of every frame.
@@ -500,5 +501,60 @@ func TestPixel_TreesFrameCost(t *testing.T) {
 	t.Logf("%v per frame, %d bytes in the last", avg, len(rec.last()))
 	if avg > 25*time.Millisecond {
 		t.Errorf("%v per frame, want < 25ms", avg)
+	}
+}
+
+// holidayKinds returns the holidays background bg celebrates in pixels.
+func holidayKinds(bg string) []events.Kind {
+	if bg == "seasons" {
+		return pxeventart.Kinds()
+	}
+	var ks []events.Kind
+	for k := events.NewYear; k <= events.Birthday; k++ {
+		if treesim.Celebrates(k) {
+			ks = append(ks, k)
+		}
+	}
+	return ks
+}
+
+// holidayBirthday is the birthday the holiday tests celebrate.
+var holidayBirthday = events.MonthDay{Month: time.June, Day: 1}
+
+// holidayTime returns a time inside k's 2026 occurrence.
+func holidayTime(t *testing.T, k events.Kind) time.Time {
+	t.Helper()
+	for _, o := range events.Occurrences(2026, &holidayBirthday) {
+		if o.Kind == k {
+			return o.Start.Add(6 * time.Hour)
+		}
+	}
+	t.Fatalf("no %v in 2026", k)
+	return time.Time{}
+}
+
+func TestPixel_HolidayFrameCost(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing test")
+	}
+	if raceEnabled {
+		t.Skip("timing budget does not hold under the race detector")
+	}
+	const frames = 30
+	for _, bg := range []string{"seasons", "trees"} {
+		for _, k := range holidayKinds(bg) {
+			t.Run(bg+"/"+k.String(), func(t *testing.T) {
+				bo := BackgroundOptions{Events: true, Birthday: &holidayBirthday}
+				m, rec := pixelModelOf(bg, 200, 60, holidayTime(t, k), bo, PixelOptions{PPC: 8})
+				m = tickN(m, 1) // size the canvas and mask
+				start := time.Now()
+				tickN(m, frames)
+				avg := time.Since(start) / frames
+				t.Logf("%s %s: %v per frame, %d bytes in the last", bg, k, avg, len(rec.last()))
+				if avg > 25*time.Millisecond {
+					t.Errorf("%v per frame, want < 25ms", avg)
+				}
+			})
+		}
 	}
 }

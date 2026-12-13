@@ -165,7 +165,7 @@ tcal --bg trees --bg-style pixel
 
 `--bg-ppc N` (config key `bg-ppc`) sets the pixels per cell column, `2`–`32`, default `8`. Lower is cheaper and softer.
 
-`seasons` and `trees` have pixel versions; every other background uses its smooth version under `--bg-style pixel`. Pixel trees add lamp light and, at Christmas, Christmas lights. Only Christmas has pixel holiday art; on other holidays both backgrounds show their smooth version for that day.
+`seasons` and `trees` have pixel versions; every other background uses its smooth version under `--bg-style pixel`. Pixel trees add lamp light and, at Christmas, Christmas lights. Every holiday has pixel art in both: `seasons` draws its holiday scene in the margin, and `trees` dress themselves for the days they celebrate.
 
 **Fallback.** Pixel falls back silently to smooth, with the same output as `--bg-style smooth`, when:
 
@@ -307,7 +307,7 @@ After any change to layout/centering code, run through:
 - [ ] `tcal --bg-style smooth --bg seasons --bg-time 2026-12-25` — a smooth Christmas scene; `--events=false` removes it.
 - [ ] `tcal --bg seasons --bg-style pixel` in Ghostty directly, in a tmux pane (with `set -g allow-passthrough on`) and in `tmux display-popup -E -B -w 100% -h 100% "tcal --bg seasons --bg-style pixel"` — a pixel winter scene with a Christmas tree under the text in each.
 - [ ] Quit a pixel run (`q`) — no image is left behind in the terminal or tmux pane.
-- [ ] `tcal --bg seasons --bg-style pixel --bg-time 2026-11-08` — a holiday other than Christmas (Diwali) shows the smooth scene; `--bg-ppc 4` is softer; `--bg-behind 40` fills blank cells outside tmux.
+- [ ] `tcal --bg seasons --bg-style pixel --bg-time 2026-11-08` — Diwali shows pixel holiday art, not the smooth scene; `--bg-ppc 4` is softer; `--bg-behind 40` fills blank cells outside tmux.
 - [ ] `tcal --bg random` a few times — a different background each launch; none ever draw over the calendar.
 - [ ] `tcal --bg container` in a tall terminal — a shipping container slides along the bottom and hops every bush; shrink the window until the strip would touch the calendar and it disappears.
 - [ ] `tcal --bg seasons --bg-time 2026-12-25` — a Christmas tree with twinkling lights in a corner; `--events=false` removes it.
