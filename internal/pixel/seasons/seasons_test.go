@@ -51,16 +51,26 @@ func steps(s interface{ Step(time.Duration) }, total time.Duration) {
 	}
 }
 
-// diwali returns a moment inside 2026's Diwali window.
-func diwali(t *testing.T) time.Time {
+// unported returns a moment in 2026 whose active holiday has no pixel art,
+// so the scene hands off to smooth, and a later day with no holiday at all.
+func unported(t *testing.T) (now, after time.Time) {
 	t.Helper()
 	for _, o := range events.Occurrences(2026, nil) {
-		if o.Kind == events.Diwali {
-			return o.Start.Add(24 * time.Hour)
+		if eventart.New(o.Kind, seed()) != nil {
+			continue
+		}
+		now = o.Start.Add(12 * time.Hour)
+		if a, ok := events.Active(now, nil); !ok || a.Kind != o.Kind {
+			continue
+		}
+		for after = o.End.Add(12 * time.Hour); ; after = after.Add(24 * time.Hour) {
+			if _, ok := events.Active(after, nil); !ok {
+				return now, after
+			}
 		}
 	}
-	t.Fatal("no Diwali in 2026")
-	return time.Time{}
+	t.Skip("every 2026 holiday has pixel art; nothing hands off")
+	return
 }
 
 func TestSeasons_EachSeasonPaints(t *testing.T) {
@@ -118,12 +128,12 @@ func TestSeasons_ChristmasPaintsArt(t *testing.T) {
 }
 
 func TestSeasons_UnportedHolidayHandsOff(t *testing.T) {
-	now := diwali(t)
+	now, _ := unported(t)
 	s := New(cols, rows, seed())
 	s.EnableEvents(nil)
 	s.SetTime(now, now)
 	if s.Painting() {
-		t.Fatal("Painting() = true on Diwali, want handoff")
+		t.Fatalf("Painting() = true on %v, want handoff", now)
 	}
 	// The pixel scene seeds its inner smooth scene from the first two
 	// Uint64s of its own rng, so a smooth scene seeded the same way from a
@@ -159,12 +169,12 @@ func TestSeasons_UnportedHolidayHandsOff(t *testing.T) {
 func TestSeasons_HandoffEndsWithHoliday(t *testing.T) {
 	s := New(cols, rows, seed())
 	s.EnableEvents(nil)
-	now := diwali(t)
+	now, after := unported(t)
 	s.SetTime(now, now)
 	steps(s, time.Second)
-	s.SetTime(day(time.November, 20), day(time.November, 20))
+	s.SetTime(after, after)
 	if !s.Painting() {
-		t.Fatal("Painting() = false after Diwali ended")
+		t.Fatal("Painting() = false after the holiday ended")
 	}
 	steps(s, time.Second)
 	for y := range rows {
@@ -178,7 +188,7 @@ func TestSeasons_HandoffEndsWithHoliday(t *testing.T) {
 
 func TestSeasons_EventsOffNeverHandsOff(t *testing.T) {
 	s := New(cols, rows, seed())
-	now := diwali(t)
+	now, _ := unported(t)
 	s.SetTime(now, now)
 	if !s.Painting() {
 		t.Error("Painting() = false with events off")
@@ -198,7 +208,7 @@ func TestSeasons_ZeroSize(t *testing.T) {
 }
 
 func TestSeasons_SmoothContinuesState(t *testing.T) {
-	now := diwali(t)
+	now, _ := unported(t)
 	s := New(cols, rows, seed())
 	s.EnableEvents(nil)
 	s.SetTime(now, now)

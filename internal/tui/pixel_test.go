@@ -8,6 +8,7 @@ import (
 	"math"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/v4run/tcal/internal/events"
 	"github.com/v4run/tcal/internal/kitty"
+	pxeventart "github.com/v4run/tcal/internal/pixel/eventart"
 	pxtrees "github.com/v4run/tcal/internal/pixel/trees"
 	"github.com/v4run/tcal/internal/pixels"
 	smoothseasons "github.com/v4run/tcal/internal/smooth/seasons"
@@ -295,16 +297,21 @@ func TestPixel_ZeroSizeSendsNothing(t *testing.T) {
 	}
 }
 
-// diwali2026 returns a moment inside 2026's Diwali window.
-func diwali2026(t *testing.T) time.Time {
+// handoff2026 returns a moment in 2026 whose active holiday has no pixel
+// seasons art yet, so pixel seasons hands off to smooth, and that holiday.
+func handoff2026(t *testing.T) (time.Time, events.Kind) {
 	t.Helper()
 	for _, o := range events.Occurrences(2026, nil) {
-		if o.Kind == events.Diwali {
-			return o.Start.Add(36 * time.Hour)
+		if slices.Contains(pxeventart.Kinds(), o.Kind) {
+			continue
+		}
+		now := o.Start.Add(12 * time.Hour)
+		if a, ok := events.Active(now, nil); ok && a.Kind == o.Kind {
+			return now, o.Kind
 		}
 	}
-	t.Fatal("no Diwali in 2026")
-	return time.Time{}
+	t.Skip("every 2026 holiday has pixel seasons art; nothing hands off")
+	return time.Time{}, 0
 }
 
 func isBraille(r rune) bool { return r > 0x2800 && r <= 0x28FF }
@@ -318,13 +325,14 @@ func TestPixel_HandoffDeletesThenResumes(t *testing.T) {
 		t.Fatalf("Christmas: last frame %q, want a transmit", rec.last()[:min(len(rec.last()), 40)])
 	}
 
-	m = m.selectDate(diwali2026(t))
+	day, k := handoff2026(t)
+	m = m.selectDate(day)
 	m = tickN(m, 30)
 	if !strings.Contains(rec.last(), deleteCmd) {
-		t.Fatalf("Diwali: last frame %q, want a delete", rec.last())
+		t.Fatalf("%v: last frame %q, want a delete", k, rec.last())
 	}
 	if !strings.ContainsFunc(ansi.Strip(m.View()), isBraille) {
-		t.Error("Diwali: view has no braille; the smooth scene is not drawing")
+		t.Errorf("%v: view has no braille; the smooth scene is not drawing", k)
 	}
 
 	n := len(rec.frames)
