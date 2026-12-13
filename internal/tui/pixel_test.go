@@ -433,13 +433,14 @@ func TestPixel_TreesTooLargeContinuesSim(t *testing.T) {
 		}
 		return kitty.Frame(cmds, tmux)
 	}
-	m, _ := pixelModelOf("trees", 80, 24, localDay(time.July, 10), BackgroundOptions{Events: true}, PixelOptions{PPC: 8, Tmux: true})
+	m, _ := pixelModelOf("trees", 200, 60, localDay(time.July, 10), BackgroundOptions{Events: true}, PixelOptions{PPC: 8, Tmux: true})
 	ps, ok := m.bg.(*pxtrees.Scene)
 	if !ok {
 		t.Fatalf("bg is %T, want pixel trees", m.bg)
 	}
 	sim := ps.Sim()
-	var seeds []int // the sim refits its trees to the calendar box, but keeps their seeds
+	m = tickN(m, 1) // fits the trees to the calendar's box
+	var seeds []int
 	for _, tr := range sim.Trees() {
 		seeds = append(seeds, tr.Seed)
 	}
