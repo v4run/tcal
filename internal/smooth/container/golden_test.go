@@ -13,7 +13,7 @@ import (
 )
 
 // hopStep is a step at which, with seed (1, 2) on a 100x30 screen, the
-// container is mid-hop (lift() > 0); hopLater is 92 steps on.
+// container is mid-hop (Lift() > 0); hopLater is 92 steps on.
 const (
 	hopStep  = 108
 	hopLater = hopStep + 92
@@ -40,7 +40,7 @@ func TestGolden_Smooth(t *testing.T) {
 				for ; n < at; n++ {
 					s.Step(33 * time.Millisecond)
 				}
-				if i == 0 && tc.w == 100 && s.lift() <= 0 {
+				if i == 0 && tc.w == 100 && s.Sim().Lift() <= 0 {
 					t.Fatalf("not mid-hop at step %d", at)
 				}
 				f := scenetest.Dump(s, tc.w, tc.h, tc.box)
