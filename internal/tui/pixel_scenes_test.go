@@ -1,0 +1,67 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/v4run/tcal/internal/pixels"
+)
+
+// pixelScenes lists the backgrounds that have a pixel version beyond seasons,
+// trees and the holidays. Each pixel task appends its name.
+var pixelScenes []string
+
+func TestNewScene_PixelScenes(t *testing.T) {
+	for _, name := range pixelScenes {
+		t.Run(name, func(t *testing.T) {
+			sc := newScene(name, 80, 24, BackgroundOptions{Style: StylePixel}, localDay(time.April, 1))
+			if _, ok := sc.(pixels.Scene); !ok {
+				t.Fatalf("got %T, want a pixels.Scene", sc)
+			}
+		})
+	}
+}
+
+func TestPixel_ScenesClearOfBox(t *testing.T) {
+	const w, h = 80, 24
+	for _, name := range pixelScenes {
+		t.Run(name, func(t *testing.T) {
+			m, rec := pixelModelOf(name, w, h, localDay(time.April, 1), BackgroundOptions{}, PixelOptions{PPC: 4})
+			m = tickN(m, 90)
+			im := decodeFrame(t, rec.last())
+			b := calendarBox(strings.Split(m.calendarFrame(), "\n"), w)
+			for cy := range h {
+				for cx := range w {
+					in := cy >= b.Y0 && cy <= b.Y1 && cx >= b.X0 && cx < b.X1
+					if a := cellAlpha(im, w, h, cx, cy); in && a != 0 {
+						t.Fatalf("box cell (%d,%d) has alpha %d", cx, cy, a)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestPixel_ScenesFrameCost(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing test")
+	}
+	if raceEnabled {
+		t.Skip("timing budget does not hold under the race detector")
+	}
+	const frames = 30
+	for _, name := range pixelScenes {
+		t.Run(name, func(t *testing.T) {
+			m, rec := pixelModelOf(name, 200, 60, localDay(time.April, 1), BackgroundOptions{}, PixelOptions{PPC: 8})
+			m = tickN(m, 1) // size the canvas and mask
+			start := time.Now()
+			tickN(m, frames)
+			avg := time.Since(start) / frames
+			t.Logf("%v per frame, %d bytes in the last", avg, len(rec.last()))
+			if avg > 25*time.Millisecond {
+				t.Errorf("%v per frame, want < 25ms", avg)
+			}
+		})
+	}
+}
