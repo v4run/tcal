@@ -3,6 +3,8 @@ package tui
 import (
 	"io"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/charmbracelet/x/term"
@@ -66,5 +68,60 @@ func TestSyncWriter_KeepsFd(t *testing.T) {
 	w, _ := syncPipe(t)
 	if w.Fd() != w.File.Fd() {
 		t.Errorf("Fd = %d, want %d", w.Fd(), w.File.Fd())
+	}
+}
+
+func TestSyncWriter_GraphicsWrittenRaw(t *testing.T) {
+	w, r := syncPipe(t)
+	if err := w.WriteGraphics([]byte("G")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readN(t, r, 1); got != "G" {
+		t.Errorf("got %q, want %q", got, "G")
+	}
+}
+
+func TestSyncWriter_NoInterleave(t *testing.T) {
+	w, r := syncPipe(t)
+	const iters = 200
+	const body = 3000
+	gfx := []byte("\x1b_G" + strings.Repeat("x", body) + "\x1b\\")
+
+	done := make(chan []byte)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- b
+	}()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iters; i++ {
+			w.Write([]byte("TEXT"))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iters; i++ {
+			if err := w.WriteGraphics(gfx); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	w.File.Close()
+	out := string(<-done)
+
+	want := "\x1b_G" + strings.Repeat("x", body) + "\x1b\\"
+	if c := strings.Count(out, "\x1b_G"); c != iters {
+		t.Fatalf("graphics frames = %d, want %d", c, iters)
+	}
+	if c := strings.Count(out, want); c != iters {
+		t.Errorf("intact graphics frames = %d, want %d (interleaved)", c, iters)
+	}
+	if c := strings.Count(out, syncBegin+"TEXT"+syncEnd); c != iters {
+		t.Errorf("intact text flushes = %d, want %d", c, iters)
 	}
 }
