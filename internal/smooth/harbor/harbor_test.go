@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/v4run/tcal/internal/scene"
+	harborsim "github.com/v4run/tcal/internal/sim/harbor"
 )
 
 const dt = 33 * time.Millisecond
@@ -33,7 +34,8 @@ func lit(s *Scene, dx, dy int) bool {
 
 // leftmost returns the leftmost plotted dot column in strip dot row dy, or -1.
 func leftmost(s *Scene, dy int) int {
-	for dx := 0; dx < s.w*2; dx++ {
+	w, _ := s.Sim().Size()
+	for dx := 0; dx < w*2; dx++ {
 		if lit(s, dx, dy) {
 			return dx
 		}
@@ -45,10 +47,7 @@ func TestHarbor_ShipGlides(t *testing.T) {
 	const v, x0 = 6.5, 30.0
 	for _, dir := range []int{1, -1} {
 		s := newTest(120, 30, 1)
-		s.wait = math.Inf(1)
-		sh := s.newShip(dir, v)
-		sh.x = x0
-		s.ships, s.pending = []*ship{sh}, nil
+		s.Sim().Sail(dir, v, x0)
 		s.Step(0)
 		prev := leftmost(s, deckRow)
 		for i := 1; i <= 100; i++ {
@@ -67,72 +66,10 @@ func TestHarbor_ShipGlides(t *testing.T) {
 	}
 }
 
-// Speeds come from classic: a ship moves one column every 2-4 ticks of
-// 50 ms, and a companion is never faster than its leader.
-func TestHarbor_SpeedsMatchClassic(t *testing.T) {
-	allowed := []float64{10, 20.0 / 3, 5}
-	s := newTest(120, 30, 3)
-	for range 300 {
-		s.ships, s.pending = nil, nil
-		s.launch()
-		lead := s.ships[0].speed
-		ok := false
-		for _, a := range allowed {
-			ok = ok || math.Abs(lead-a) < 1e-9
-		}
-		if !ok {
-			t.Fatalf("lead speed %v, want one of %v", lead, allowed)
-		}
-		if s.pending != nil && s.pending.speed > lead+1e-9 {
-			t.Fatalf("companion %v faster than lead %v", s.pending.speed, lead)
-		}
-	}
-}
-
-// The first ship sails within 2.25 s, and an empty sea then waits
-// 22.5-90 s before the next.
-func TestHarbor_Waits(t *testing.T) {
-	for seed := uint64(0); seed < 20; seed++ {
-		s := newTest(120, 30, seed)
-		n := 0
-		for len(s.ships) == 0 {
-			s.Step(dt)
-			n++
-		}
-		if el := time.Duration(n) * dt; el > firstWait+dt {
-			t.Fatalf("seed %d: first ship after %v", seed, el)
-		}
-		if s.wait < minWait.Seconds() || s.wait >= (minWait+waitSpread).Seconds() {
-			t.Fatalf("seed %d: next wait %v s", seed, s.wait)
-		}
-	}
-}
-
-func TestHarbor_ShipsNeverOverlap(t *testing.T) {
-	for seed := uint64(0); seed < 20; seed++ {
-		s := newTest(120, 30, seed)
-		for i := 0; i < 6000; i++ {
-			s.Step(dt)
-			if len(s.ships) > 2 {
-				t.Fatalf("seed %d: %d ships at once", seed, len(s.ships))
-			}
-			if len(s.ships) == 2 {
-				a, b := s.ships[0], s.ships[1]
-				if a.dir != b.dir {
-					t.Fatalf("seed %d: ships sailing opposite ways together", seed)
-				}
-				if a.x < b.x+b.width() && b.x < a.x+a.width() {
-					t.Fatalf("seed %d: ships overlap at step %d", seed, i)
-				}
-			}
-		}
-	}
-}
-
 func TestHarbor_HidesWhenNoRoom(t *testing.T) {
 	const w, h = 100, 30
 	s := newTest(w, h, 2)
-	for len(s.ships) == 0 {
+	for len(s.Sim().Ships()) == 0 {
 		s.Step(dt)
 	}
 	s.Step(time.Second)
@@ -164,10 +101,7 @@ func TestHarbor_HidesWhenNoRoom(t *testing.T) {
 func TestHarbor_StripAndPalette(t *testing.T) {
 	const w, h = 120, 30
 	s := newTest(w, h, 4)
-	s.wait = math.Inf(1)
-	sh := s.newShip(1, 5)
-	sh.x = 40
-	s.ships = []*ship{sh}
+	s.Sim().Sail(1, 5, 40)
 	s.Step(0)
 	b := lowBox(h)
 	saw := map[scene.RGB]bool{}
@@ -229,4 +163,59 @@ func abs(x int) int {
 		return -x
 	}
 	return x
+}
+
+// The sim decides each ship's width and cargo from its own size table; the
+// art built from them must fill exactly that width, with the hull's stern
+// wall at the left (right for a ship sailing left).
+func TestHarbor_SimKnowsShipSizes(t *testing.T) {
+	if got := harborsim.SmallWidths(); len(got) != 2 || got[0] != 9 || got[1] != 11 {
+		t.Fatalf("small widths %v", got)
+	}
+	s := newTest(120, 30, 7)
+	for range 200 {
+		for _, dir := range []int{1, -1} {
+			sh := s.Sim().Sail(dir, 5, 40)
+			art := buildArt(sh)
+			lo, hi, top, bot := 1<<30, -1, 1<<30, -1
+			for _, p := range art {
+				lo, hi = min(lo, p.dx), max(hi, p.dx)
+				top, bot = min(top, p.dy), max(bot, p.dy)
+			}
+			if lo != 0 || hi != sh.W-1 {
+				t.Fatalf("dir %d: art spans dots %d..%d, sim says width %d", dir, lo, hi, sh.W)
+			}
+			if top != 0 || bot != hullBot {
+				t.Fatalf("art spans rows %d..%d, want 0..%d", top, bot, hullBot)
+			}
+			for _, c := range sh.Cargo {
+				if c.X+c.W > sh.W || c.Y < 0 || c.Y+c.H > deckRow {
+					t.Fatalf("container %+v outside ship of width %d", c, sh.W)
+				}
+			}
+		}
+	}
+}
+
+// A scene from NewFrom draws the sim but leaves stepping to its owner until
+// Own is called.
+func TestHarbor_NewFromAndOwn(t *testing.T) {
+	sim := harborsim.New(100, 30, rand.New(rand.NewPCG(1, 2)))
+	s := NewFrom(sim)
+	if s.Sim() != sim {
+		t.Fatal("Sim is not the shared sim")
+	}
+	for range 400 {
+		s.Step(dt)
+	}
+	if len(sim.Ships()) != 0 || sim.T() != 0 {
+		t.Fatal("a NewFrom scene stepped the sim")
+	}
+	s.Own()
+	for range 400 {
+		s.Step(dt)
+	}
+	if sim.T() == 0 {
+		t.Fatal("an owning scene did not step the sim")
+	}
 }
