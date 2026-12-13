@@ -167,3 +167,58 @@ func TestCanvas_OffCanvasIgnored(t *testing.T) {
 		t.Fatalf("empty export len %d", len(got))
 	}
 }
+
+// TestCanvas_NonIntegerCellsMapLikeTheTerminal checks that, on cells of a
+// non-integer pixel size, the mask hides exactly the pixels the terminal
+// shows inside a masked cell. The terminal stretches the image over
+// cols×rows cells, so pixel row y covers cell rows y*rows/h to
+// ((y+1)*rows-1)/h; a pixel that straddles a hidden cell is hidden.
+func TestCanvas_NonIntegerCellsMapLikeTheTerminal(t *testing.T) {
+	const cols, rows = 80, 24
+	var c Canvas
+	c.Reset(cols, rows, 8, 8*38.0/15) // 15×38 terminal cells at 8 px across
+	w, h := c.Size()
+	if w != 640 || h != 486 {
+		t.Fatalf("size %d×%d, want 640×486", w, h)
+	}
+	if cw, ch := c.Cell(); cw != float64(w)/cols || ch != float64(h)/rows {
+		t.Fatalf("cell %v×%v, want %v×%v", cw, ch, float64(w)/cols, float64(h)/rows)
+	}
+	c.Polygon([][2]float64{{0, 0}, {float64(w), 0}, {float64(w), float64(h)}, {0, float64(h)}}, white, 1)
+	m := Mask{Cols: cols, Rows: rows, A: make([]float32, cols*rows)}
+	for i := range m.A {
+		m.A[i] = 1
+	}
+	for cx := range cols {
+		m.A[3*cols+cx] = 0 // hide cell row 3
+	}
+	for cy := 0; cy < rows; cy++ {
+		m.A[cy*cols+7] = 0 // and cell column 7
+	}
+	exportMatchesTerminal(t, &c, m)
+
+	// Cells of a fractional width too: the canvas is 380 px across, so
+	// every other pixel column straddles two cells.
+	c.Reset(cols, rows, 4.75, 8*38.0/15)
+	c.Polygon([][2]float64{{0, 0}, {380, 0}, {380, 486}, {0, 486}}, white, 1)
+	exportMatchesTerminal(t, &c, m)
+}
+
+// exportMatchesTerminal checks that c's export under m, which hides cell row
+// 3 and cell column 7, hides exactly the pixels that overlap them.
+func exportMatchesTerminal(t *testing.T, c *Canvas, m Mask) {
+	t.Helper()
+	cols, rows := m.Cols, m.Rows
+	w, h := c.Size()
+	buf := c.Export(nil, m)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			y0, y1 := y*rows/h, ((y+1)*rows-1)/h
+			x0, x1 := x*cols/w, ((x+1)*cols-1)/w
+			hidden := (y0 <= 3 && 3 <= y1) || (x0 <= 7 && 7 <= x1)
+			if a := alphaAt(buf, w, x, y); hidden != (a == 0) {
+				t.Fatalf("pixel (%d,%d) in cell rows %d-%d: alpha %d", x, y, y0, y1, a)
+			}
+		}
+	}
+}

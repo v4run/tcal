@@ -17,14 +17,19 @@ const MaxAlpha = 0.75
 // Canvas is a premultiplied float32 RGBA image.
 type Canvas struct {
 	w, h   int
+	rows   int
 	cw, ch float64
 	pix    []float32 // r, g, b, a per pixel, premultiplied
 
 	// Every pixel outside [lo[y], hi[y]) in row y is transparent, so Clear
 	// and Export skip it.
 	lo, hi []int
-	// cellX[x] is the cell column pixel column x lies in.
-	cellX []int
+	// Pixel column x overlaps cell columns cellX0[x] to cellX1[x]; they
+	// differ only when a cell boundary falls inside the pixel.
+	cellX0, cellX1 []int
+	// mrow is Export's scratch row for pixel rows that straddle two cell
+	// rows.
+	mrow []float32
 }
 
 // Mask is a per-cell opacity multiplier, row-major. A nil A means 1 everywhere.
@@ -34,11 +39,22 @@ type Mask struct {
 }
 
 // Reset resizes the canvas to cols×rows cells of cellW×cellH pixels and
-// clears it. Negative sizes clamp to 0.
+// clears it. Negative sizes clamp to 0. The image size is rounded to whole
+// pixels, and since the terminal stretches the image over exactly cols×rows
+// cells, the cell size Cell reports is the image size over the cell count,
+// which may differ slightly from cellW×cellH.
 func (c *Canvas) Reset(cols, rows int, cellW, cellH float64) {
+	cols, rows = max(cols, 0), max(rows, 0)
 	c.cw, c.ch = math.Max(cellW, 0), math.Max(cellH, 0)
-	c.w = int(math.Round(float64(max(cols, 0)) * c.cw))
-	c.h = int(math.Round(float64(max(rows, 0)) * c.ch))
+	c.w = int(math.Round(float64(cols) * c.cw))
+	c.h = int(math.Round(float64(rows) * c.ch))
+	if cols > 0 {
+		c.cw = float64(c.w) / float64(cols)
+	}
+	if rows > 0 {
+		c.ch = float64(c.h) / float64(rows)
+	}
+	c.rows = rows
 	n := c.w * c.h * 4
 	if cap(c.pix) < n {
 		c.pix = make([]float32, n)
@@ -50,10 +66,17 @@ func (c *Canvas) Reset(cols, rows int, cellW, cellH float64) {
 	for y := range c.lo {
 		c.lo[y], c.hi[y] = c.w, 0
 	}
-	c.cellX = resize(c.cellX, c.w)
-	for x := range c.cellX {
-		c.cellX[x] = int(float64(x) / c.cw)
+	c.cellX0, c.cellX1 = resize(c.cellX0, c.w), resize(c.cellX1, c.w)
+	for x := range c.cellX0 {
+		c.cellX0[x], c.cellX1[x] = overlap(x, cols, c.w)
 	}
+}
+
+// overlap returns the first and last of n cells, spread evenly over size
+// pixels, that pixel i overlaps. This is how the terminal places the image:
+// stretched over exactly n cells.
+func overlap(i, n, size int) (first, last int) {
+	return i * n / size, ((i+1)*n - 1) / size
 }
 
 // resize returns s with length n, reusing its capacity.
@@ -409,11 +432,20 @@ func (c *Canvas) Export(dst []byte, m Mask) []byte {
 		clear(row[:lo*4])
 		clear(row[hi*4:])
 		// The mask's row for this pixel row; nil past the mask, where it
-		// hides everything.
+		// hides everything. A pixel row that straddles two cell rows takes
+		// the lower of their values, so no part of a hidden cell shows.
 		var mrow []float32
 		if m.A != nil {
-			if cy := int(float64(y) / c.ch); cy < m.Rows {
-				mrow = m.A[cy*m.Cols : (cy+1)*m.Cols]
+			if cy0, cy1 := overlap(y, c.rows, c.h); cy1 < m.Rows {
+				mrow = m.A[cy0*m.Cols : (cy0+1)*m.Cols]
+				if cy1 != cy0 {
+					next := m.A[cy1*m.Cols : (cy1+1)*m.Cols]
+					c.mrow = append(c.mrow[:0], mrow...)
+					for i, v := range next {
+						c.mrow[i] = min(c.mrow[i], v)
+					}
+					mrow = c.mrow
+				}
 			}
 		}
 		src := c.pix[y*c.w*4 : (y+1)*c.w*4]
@@ -427,8 +459,8 @@ func (c *Canvas) Export(dst []byte, m Mask) []byte {
 			mk := float32(1)
 			if m.A != nil {
 				mk = 0
-				if cx := c.cellX[x]; cx < len(mrow) {
-					mk = mrow[cx]
+				if cx := c.cellX1[x]; cx < len(mrow) {
+					mk = min(mrow[c.cellX0[x]], mrow[cx])
 				}
 			}
 			for k := 0; k < 3; k++ {

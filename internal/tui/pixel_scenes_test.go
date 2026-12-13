@@ -23,23 +23,38 @@ func TestNewScene_PixelScenes(t *testing.T) {
 	}
 }
 
+// cell15x38 is the cell size of a terminal whose cells are not 1:2, so the
+// image's cell height is not a whole number of pixels.
+func cell15x38() (w, h float64) { return 15, 38 }
+
 func TestPixel_ScenesClearOfBox(t *testing.T) {
 	const w, h = 80, 24
-	for _, name := range pixelScenes {
-		t.Run(name, func(t *testing.T) {
-			m, rec := pixelModelOf(name, w, h, localDay(time.April, 1), BackgroundOptions{}, PixelOptions{PPC: 4})
-			m = tickN(m, 90)
-			im := decodeFrame(t, rec.last())
-			b := calendarBox(strings.Split(m.calendarFrame(), "\n"), w)
-			for cy := range h {
-				for cx := range w {
-					in := cy >= b.Y0 && cy <= b.Y1 && cx >= b.X0 && cx < b.X1
-					if a := cellAlpha(im, w, h, cx, cy); in && a != 0 {
-						t.Fatalf("box cell (%d,%d) has alpha %d", cx, cy, a)
+	cells := []struct {
+		name string
+		size func() (w, h float64)
+		ppc  int
+	}{
+		{"8x16", cell8x16, 4},
+		{"15x38", cell15x38, 4},
+		{"15x38-ppc8", cell15x38, 8},
+	}
+	for _, cs := range cells {
+		for _, name := range pixelScenes {
+			t.Run(cs.name+"/"+name, func(t *testing.T) {
+				m, rec := pixelModelOf(name, w, h, localDay(time.April, 1), BackgroundOptions{}, PixelOptions{PPC: cs.ppc, CellSize: cs.size})
+				m = tickN(m, 90)
+				im := decodeFrame(t, rec.last())
+				b := calendarBox(strings.Split(m.calendarFrame(), "\n"), w)
+				for cy := range h {
+					for cx := range w {
+						in := cy >= b.Y0 && cy <= b.Y1 && cx >= b.X0 && cx < b.X1
+						if a := cellAlpha(im, w, h, cx, cy); in && a != 0 {
+							t.Fatalf("box cell (%d,%d) has alpha %d", cx, cy, a)
+						}
 					}
 				}
-			}
-		})
+			})
+		}
 	}
 }
 
