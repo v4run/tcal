@@ -1,0 +1,198 @@
+package seasons
+
+import (
+	"math/rand/v2"
+	"testing"
+	"time"
+
+	"github.com/v4run/tcal/internal/events"
+	"github.com/v4run/tcal/internal/pixel/eventart"
+	"github.com/v4run/tcal/internal/pixels"
+	"github.com/v4run/tcal/internal/scene"
+	smoothseasons "github.com/v4run/tcal/internal/smooth/seasons"
+)
+
+const (
+	cols, rows   = 80, 24
+	cellW, cellH = 8, 16
+)
+
+var emptyBox = scene.Box{X0: 0, X1: 0, Y0: -1, Y1: -1}
+
+func seed() *rand.Rand { return rand.New(rand.NewPCG(1, 2)) }
+
+func day(m time.Month, d int) time.Time { return time.Date(2026, m, d, 12, 0, 0, 0, time.Local) }
+
+// paint paints s onto a fresh cols×rows canvas and exports it unmasked.
+func paint(s *Scene) []byte {
+	var c pixels.Canvas
+	c.Reset(cols, rows, cellW, cellH)
+	s.Paint(&c, emptyBox)
+	return c.Export(nil, pixels.Mask{})
+}
+
+// lit counts pixels with any alpha in the pixel rect [x0,x1)×[y0,y1].
+func lit(img []byte, x0, y0, x1, y1 int) int {
+	w := cols * cellW
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			if img[(y*w+x)*4+3] > 0 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func steps(s interface{ Step(time.Duration) }, total time.Duration) {
+	for t := time.Duration(0); t < total; t += 33 * time.Millisecond {
+		s.Step(33 * time.Millisecond)
+	}
+}
+
+// diwali returns a moment inside 2026's Diwali window.
+func diwali(t *testing.T) time.Time {
+	t.Helper()
+	for _, o := range events.Occurrences(2026, nil) {
+		if o.Kind == events.Diwali {
+			return o.Start.Add(24 * time.Hour)
+		}
+	}
+	t.Fatal("no Diwali in 2026")
+	return time.Time{}
+}
+
+func TestSeasons_EachSeasonPaints(t *testing.T) {
+	for _, m := range []time.Month{time.January, time.April, time.July, time.October} {
+		s := New(cols, rows, seed())
+		s.SetTime(day(m, 10), day(m, 10))
+		d := time.Second
+		if m == time.July {
+			d = 6 * time.Second // fireflies spend most of their time dark
+		}
+		steps(s, d)
+		if !s.Painting() {
+			t.Errorf("%v: Painting() = false", m)
+		}
+		if n := lit(paint(s), 0, 0, cols*cellW, rows*cellH); n == 0 {
+			t.Errorf("%v: no lit pixels", m)
+		}
+	}
+}
+
+func TestSeasons_SeasonFollowsShownMonth(t *testing.T) {
+	s := New(cols, rows, seed())
+	for m := time.January; m <= time.December; m++ {
+		s.SetTime(day(time.March, 1), day(m, 1))
+		if got, want := s.Season(), smoothseasons.SeasonOf(m); got != want {
+			t.Errorf("%v: Season() = %v, want %v", m, got, want)
+		}
+	}
+}
+
+func TestSeasons_ChristmasPaintsArt(t *testing.T) {
+	now := day(time.December, 13)
+	on := New(cols, rows, seed())
+	on.EnableEvents(nil)
+	on.SetTime(now, now)
+	if !on.Painting() {
+		t.Fatal("Painting() = false on Christmas")
+	}
+	// Without events the same seed scatters the same particles, so any
+	// difference inside the tree's bounds is the art.
+	off := New(cols, rows, seed())
+	off.SetTime(now, now)
+
+	a := eventart.New(events.Christmas, seed())
+	a.Resize(cols, rows)
+	r := a.Bounds()
+	x0, y0, x1, y1 := r.X0*cellW, r.Y0*cellH, (r.X0+r.W)*cellW, (r.Y0+r.H)*cellH
+	withArt, without := paint(on), paint(off)
+	if n := lit(withArt, x0, y0, x1, y1); n == 0 {
+		t.Fatalf("no lit pixels inside Christmas bounds %+v", r)
+	}
+	if lit(withArt, x0, y0, x1, y1) <= lit(without, x0, y0, x1, y1) {
+		t.Errorf("art adds no lit pixels inside bounds %+v", r)
+	}
+}
+
+func TestSeasons_UnportedHolidayHandsOff(t *testing.T) {
+	now := diwali(t)
+	s := New(cols, rows, seed())
+	s.EnableEvents(nil)
+	s.SetTime(now, now)
+	if s.Painting() {
+		t.Fatal("Painting() = true on Diwali, want handoff")
+	}
+	// The pixel scene seeds its inner smooth scene from the first two
+	// Uint64s of its own rng, so a smooth scene seeded the same way from a
+	// same-seed rng must match cell for cell.
+	r := seed()
+	want := smoothseasons.New(cols, rows, rand.New(rand.NewPCG(r.Uint64(), r.Uint64())))
+	want.EnableEvents(nil)
+	want.SetTime(now, now)
+	steps(s, 2*time.Second)
+	steps(want, 2*time.Second)
+
+	drawn := 0
+	for y := range rows {
+		for x := range cols {
+			g, wg := s.Glyph(x, y, emptyBox), want.Glyph(x, y, emptyBox)
+			if g != wg {
+				t.Fatalf("Glyph(%d,%d) = %q, want %q", x, y, g, wg)
+			}
+			if g == 0 {
+				continue
+			}
+			drawn++
+			if c, wc := s.RGB(x, y, emptyBox), want.RGB(x, y, emptyBox); c != wc {
+				t.Fatalf("RGB(%d,%d) = %v, want %v", x, y, c, wc)
+			}
+		}
+	}
+	if drawn == 0 {
+		t.Error("handoff drew no glyphs")
+	}
+}
+
+func TestSeasons_HandoffEndsWithHoliday(t *testing.T) {
+	s := New(cols, rows, seed())
+	s.EnableEvents(nil)
+	now := diwali(t)
+	s.SetTime(now, now)
+	steps(s, time.Second)
+	s.SetTime(day(time.November, 20), day(time.November, 20))
+	if !s.Painting() {
+		t.Fatal("Painting() = false after Diwali ended")
+	}
+	steps(s, time.Second)
+	for y := range rows {
+		for x := range cols {
+			if g := s.Glyph(x, y, emptyBox); g != 0 {
+				t.Fatalf("Glyph(%d,%d) = %q while painting, want 0", x, y, g)
+			}
+		}
+	}
+}
+
+func TestSeasons_EventsOffNeverHandsOff(t *testing.T) {
+	s := New(cols, rows, seed())
+	now := diwali(t)
+	s.SetTime(now, now)
+	if !s.Painting() {
+		t.Error("Painting() = false with events off")
+	}
+}
+
+func TestSeasons_ZeroSize(t *testing.T) {
+	s := New(0, 0, seed())
+	s.EnableEvents(nil)
+	now := day(time.December, 13)
+	s.SetTime(now, now)
+	s.Step(time.Second)
+	var c pixels.Canvas
+	c.Reset(0, 0, cellW, cellH)
+	s.Paint(&c, emptyBox)
+	_ = c.Export(nil, pixels.Mask{})
+}
