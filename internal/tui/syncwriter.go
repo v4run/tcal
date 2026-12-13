@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"io"
 	"os"
 	"sync"
 )
@@ -15,7 +16,8 @@ const (
 // implements term.File.
 type syncFile struct {
 	*os.File
-	mu sync.Mutex // serialises Write with WriteGraphics
+	out io.Writer  // destination of all writes; the File itself unless a test substitutes one
+	mu  sync.Mutex // serialises Write with WriteGraphics
 }
 
 // GraphicsWriter takes complete, self-synchronised graphics frames
@@ -27,7 +29,7 @@ type GraphicsWriter interface{ WriteGraphics(p []byte) error }
 func (s *syncFile) WriteGraphics(p []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.File.Write(p)
+	_, err := s.out.Write(p)
 	return err
 }
 
@@ -35,18 +37,18 @@ func (s *syncFile) WriteGraphics(p []byte) error {
 // mode 2026 (synchronized output). Bubble Tea's renderer flushes once per
 // frame, so each frame is applied atomically by terminals that support the
 // mode; others ignore it. Empty writes pass through untouched.
-func NewSyncWriter(f *os.File) *syncFile { return &syncFile{File: f} }
+func NewSyncWriter(f *os.File) *syncFile { return &syncFile{File: f, out: f} }
 
 func (s *syncFile) Write(p []byte) (int, error) {
 	if len(p) == 0 {
-		return s.File.Write(p)
+		return s.out.Write(p)
 	}
 	buf := make([]byte, 0, len(syncBegin)+len(p)+len(syncEnd))
 	buf = append(buf, syncBegin...)
 	buf = append(buf, p...)
 	buf = append(buf, syncEnd...)
 	s.mu.Lock()
-	n, err := s.File.Write(buf)
+	n, err := s.out.Write(buf)
 	s.mu.Unlock()
 	if err != nil {
 		return max(n-len(syncBegin), 0), err
