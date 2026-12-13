@@ -119,3 +119,80 @@ func teardrop(p [][2]float64, x, y, hw, h, lean float64) [][2]float64 {
 	}
 	return p
 }
+
+// Sway: a hanging thing swings swayAmp columns either side of its anchor,
+// once every swayPeriod seconds. Copied from internal/smooth/eventart.
+const (
+	swayAmp    = 0.8
+	swayPeriod = 4.0
+)
+
+// sway is the sideways offset in cells, at t seconds, of a hanging thing
+// with the given phase in radians. Copied from internal/smooth/eventart.
+func sway(t, phase float64) float64 {
+	return swayAmp * math.Sin(2*math.Pi*t/swayPeriod+phase)
+}
+
+// hash mixes a seed with two small integers. Copied from
+// internal/smooth/eventart.
+func hash(seed uint32, a, b int) uint32 {
+	k := seed ^ uint32(a+64)*0x9E3779B1 ^ uint32(b+64)*0x85EBCA77
+	k ^= k >> 15
+	k *= 0x2C1B3C6D
+	k ^= k >> 12
+	k *= 0x297A2D39
+	k ^= k >> 15
+	return k
+}
+
+// unit maps a hash to [0, 1). Copied from internal/smooth/eventart.
+func unit(h uint32) float64 { return float64(h) / (1 << 32) }
+
+// hangTilt is how far a lantern hanging from a string tilts, the string
+// running from (ax, ay) to the lantern's hook at (x, y), all in pixels.
+// The lantern leans with the string, by a little less than its angle, as
+// if it lagged the swing; the angle is in radians, for pose.
+func hangTilt(ax, ay, x, y float64) float64 {
+	return -0.6 * math.Atan2(x-ax, max(y-ay, 1))
+}
+
+// pose places a shape drawn in local pixel offsets (u right, v down) at
+// an origin, turned by an angle.
+type pose struct{ x, y, sin, cos, angle float64 }
+
+func newPose(x, y, angle float64) pose {
+	s, c := math.Sincos(angle)
+	return pose{x: x, y: y, sin: s, cos: c, angle: angle}
+}
+
+// at is the canvas point at local offset (u, v).
+func (p pose) at(u, v float64) [2]float64 {
+	return [2]float64{p.x + u*p.cos - v*p.sin, p.y + u*p.sin + v*p.cos}
+}
+
+// poly appends to dst[:0] the local points pts placed by p, and returns it.
+func (p pose) poly(dst [][2]float64, pts ...[2]float64) [][2]float64 {
+	dst = dst[:0]
+	for _, q := range pts {
+		dst = append(dst, p.at(q[0], q[1]))
+	}
+	return dst
+}
+
+// ellipse draws an ellipse centred at local (u, v), turned with the pose.
+func (p pose) ellipse(c *pixels.Canvas, u, v, rx, ry float64, col scene.RGB, a float64) {
+	q := p.at(u, v)
+	c.Ellipse(q[0], q[1], rx, ry, p.angle, col, a)
+}
+
+// line draws a round-capped line between local points.
+func (p pose) line(c *pixels.Canvas, u0, v0, u1, v1, r float64, col scene.RGB, a float64) {
+	q0, q1 := p.at(u0, v0), p.at(u1, v1)
+	c.Line(q0[0], q0[1], q1[0], q1[1], r, col, a)
+}
+
+// clampGlow is a glow's radii shrunk so it stays inside the pixel box
+// [x0, x1]×[y0, y1].
+func clampGlow(x, y, rx, ry, x0, y0, x1, y1 float64) (float64, float64) {
+	return max(min(rx, x-x0, x1-x), 0), max(min(ry, y-y0, y1-y), 0)
+}

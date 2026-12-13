@@ -70,7 +70,7 @@ func eachArt(t *testing.T, f func(t *testing.T, k events.Kind, w, h int)) {
 
 func TestNew_MatchesKinds(t *testing.T) {
 	ks := Kinds()
-	for _, want := range []events.Kind{events.Christmas, events.Diwali, events.NewYear} {
+	for _, want := range []events.Kind{events.Christmas, events.Diwali, events.NewYear, events.Vishu, events.Eid, events.LunarNewYear} {
 		if !slices.Contains(ks, want) {
 			t.Errorf("Kinds() = %v, missing %v", ks, want)
 		}
