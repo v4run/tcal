@@ -104,16 +104,24 @@ func clamp01(v float64) float64 {
 	return v
 }
 
+// ink is a colour's channels as fractions of 255, worked out once per
+// shape rather than per pixel.
+type ink struct{ r, g, b float32 }
+
+func inkOf(col scene.RGB) ink {
+	return ink{float32(col.R) / 255, float32(col.G) / 255, float32(col.B) / 255}
+}
+
 // over composites col at opacity a over pixel i.
-func (c *Canvas) over(i int, col scene.RGB, a float64) {
+func (c *Canvas) over(i int, col ink, a float64) {
 	if a <= 0 {
 		return
 	}
 	p, k := c.pix[i:i+4:i+4], float32(a)
 	inv := 1 - k
-	p[0] = float32(col.R)/255*k + p[0]*inv
-	p[1] = float32(col.G)/255*k + p[1]*inv
-	p[2] = float32(col.B)/255*k + p[2]*inv
+	p[0] = col.r*k + p[0]*inv
+	p[1] = col.g*k + p[1]*inv
+	p[2] = col.b*k + p[2]*inv
 	p[3] = k + p[3]*inv
 }
 
@@ -130,19 +138,51 @@ func (c *Canvas) bounds(x0, y0, x1, y1 float64) (ix0, iy0, ix1, iy1 int) {
 // the pixel with opacity a*cov.
 func (c *Canvas) fill(x0, y0, x1, y1 float64, col scene.RGB, a float64, cov func(px, py float64) float64) {
 	ix0, iy0, ix1, iy1 := c.bounds(x0, y0, x1, y1)
+	in := inkOf(col)
 	for y := iy0; y < iy1; y++ {
 		c.mark(y, ix0, ix1)
 		for x := ix0; x < ix1; x++ {
 			if k := cov(float64(x)+0.5, float64(y)+0.5); k > 0 {
-				c.over((y*c.w+x)*4, col, a*k)
+				c.over((y*c.w+x)*4, in, a*k)
 			}
 		}
 	}
 }
 
-// Disc draws a filled circle of radius r.
+// Disc draws a filled circle of radius r. It is Line from (x, y) to
+// itself, with the distance to the segment worked out directly.
 func (c *Canvas) Disc(x, y, r float64, col scene.RGB, a float64) {
-	c.Line(x, y, x, y, r, col, a)
+	m := r + 1
+	ix0, iy0, ix1, iy1 := c.bounds(x-m, y-m, x+m, y+m)
+	R := r + 0.5
+	in := inkOf(col)
+	// Centres nearer than R-1 are covered fully and those beyond R not at
+	// all, with a margin for rounding; only the ring between needs the
+	// exact distance.
+	full := math.Max(R-1, 0)
+	full2, out2 := full*full*(1-1e-9), R*R*(1+1e-9)
+	for py := iy0; py < iy1; py++ {
+		dy := float64(py) + 0.5 - y
+		lo, hi := math.Inf(1), math.Inf(-1)
+		if dy*dy < R*R {
+			h := math.Sqrt(R*R - dy*dy)
+			lo, hi = x-h, x+h
+		}
+		xs, xe := rowSpan(lo, hi, ix0, ix1)
+		c.mark(py, xs, xe)
+		for px := xs; px < xe; px++ {
+			dx := float64(px) + 0.5 - x
+			d2 := dx*dx + dy*dy
+			switch {
+			case d2 < full2:
+				c.over((py*c.w+px)*4, in, a)
+			case d2 < out2:
+				if k := R - math.Hypot(dx, dy); k > 0 {
+					c.over((py*c.w+px)*4, in, a*min(k, 1))
+				}
+			}
+		}
+	}
 }
 
 // Line draws a round-capped segment of radius r.
@@ -151,6 +191,7 @@ func (c *Canvas) Line(x0, y0, x1, y1, r float64, col scene.RGB, a float64) {
 	ix0, iy0, ix1, iy1 := c.bounds(math.Min(x0, x1)-m, math.Min(y0, y1)-m, math.Max(x0, x1)+m, math.Max(y0, y1)+m)
 	// A pixel is covered where its centre is nearer the segment than R.
 	R := r + 0.5
+	in := inkOf(col)
 	for y := iy0; y < iy1; y++ {
 		py := float64(y) + 0.5
 		lo, hi := capsuleRow(py, x0, y0, x1, y1, R)
@@ -159,7 +200,7 @@ func (c *Canvas) Line(x0, y0, x1, y1, r float64, col scene.RGB, a float64) {
 		c.mark(y, xs, xe)
 		for x := xs; x < xe; x++ {
 			if k := R - segDist(float64(x)+0.5, py, x0, y0, x1, y1); k > 0 {
-				c.over((y*c.w+x)*4, col, a*min(k, 1))
+				c.over((y*c.w+x)*4, in, a*min(k, 1))
 			}
 		}
 	}
@@ -267,6 +308,7 @@ func (c *Canvas) Polygon(pts [][2]float64, col scene.RGB, a float64) {
 		y0, y1 = math.Min(y0, p[1]), math.Max(y1, p[1])
 	}
 	ix0, iy0, ix1, iy1 := c.bounds(x0-1, y0-1, x1+1, y1+1)
+	in := inkOf(col)
 	n := len(pts)
 	for y := iy0; y < iy1; y++ {
 		py := float64(y) + 0.5
@@ -296,7 +338,7 @@ func (c *Canvas) Polygon(pts [][2]float64, col scene.RGB, a float64) {
 				dist = -dist
 			}
 			if k := dist + 0.5; k > 0 {
-				c.over((y*c.w+x)*4, col, a*min(k, 1))
+				c.over((y*c.w+x)*4, in, a*min(k, 1))
 			}
 		}
 	}

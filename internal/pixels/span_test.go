@@ -103,3 +103,23 @@ func TestCanvas_ClearAfterDrawing(t *testing.T) {
 		t.Fatal("cleared canvas exports non-zero bytes")
 	}
 }
+
+func TestCanvas_DiscMatchesReference(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+	got, want := newCanvas(), newCanvas()
+	for i := range 3000 {
+		x, y := rng.Float64()*100-10, rng.Float64()*100-10
+		r := rng.Float64() * 8
+		switch i % 5 {
+		case 0:
+			r = 0
+		case 1: // centred on a pixel centre, radius a whole number
+			x, y, r = math.Floor(x)+0.5, math.Floor(y)+0.5, math.Floor(r)
+		}
+		got.Disc(x, y, r, white, 0.2)
+		refLine(want, x, y, x, y, r, white, 0.2)
+	}
+	if !slices.Equal(got.pix, want.pix) {
+		t.Fatal("Disc differs from the bounding-box reference")
+	}
+}
