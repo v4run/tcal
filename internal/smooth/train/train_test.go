@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/v4run/tcal/internal/scene"
+	trainsim "github.com/v4run/tcal/internal/sim/train"
 )
 
 const dt = 33 * time.Millisecond
@@ -31,7 +32,8 @@ func lit(s *Scene, dx, dy int) bool {
 }
 
 func leftmost(s *Scene, dy int) int {
-	for dx := 0; dx < s.w*2; dx++ {
+	w, _ := s.Sim().Size()
+	for dx := 0; dx < w*2; dx++ {
 		if lit(s, dx, dy) {
 			return dx
 		}
@@ -42,7 +44,7 @@ func leftmost(s *Scene, dy int) int {
 // artLeft is the smallest dot offset of the train art in strip dot row dy.
 func artLeft(s *Scene, dy int) int {
 	m := math.MaxInt
-	for _, p := range s.train {
+	for _, p := range s.art {
 		if p.dy == dy {
 			m = min(m, p.dx)
 		}
@@ -55,10 +57,9 @@ func TestTrain_Glides(t *testing.T) {
 	const row = 12 // the frame under the car bodies
 	for _, dir := range []int{1, -1} {
 		s := newTest(160, 30, 1)
-		s.depart(dir)
-		s.wait = math.Inf(1)
-		s.puffs, s.puffEvery = nil, math.Inf(1)
-		s.x = x0
+		s.Sim().Depart(dir)
+		s.Sim().HoldTrains()
+		s.Sim().SetX(x0)
 		s.Step(0)
 		off := artLeft(s, row)
 		for i := 1; i <= 100; i++ {
@@ -75,7 +76,7 @@ func TestTrain_Glides(t *testing.T) {
 
 // Classic rolls one column per 100 ms tick.
 func TestTrain_SpeedMatchesClassic(t *testing.T) {
-	if speed != 10 {
+	if speed != 10 || trainsim.Speed != 10 {
 		t.Fatalf("speed %v cols/s, want 10", speed)
 	}
 }
@@ -84,27 +85,27 @@ func TestTrain_SpeedMatchesClassic(t *testing.T) {
 // smoke row.
 func TestTrain_SmokeRisesAndFades(t *testing.T) {
 	s := newTest(160, 30, 2)
-	s.depart(1)
-	s.wait = math.Inf(1)
-	s.x = 40
+	s.Sim().Depart(1)
+	s.Sim().HoldTrains()
+	s.Sim().SetX(40)
 	for range 30 {
 		s.Step(dt)
 	}
-	if len(s.puffs) == 0 {
+	if len(s.Sim().Puffs()) == 0 {
 		t.Fatal("no smoke")
 	}
 	type seen struct{ y, age float64 }
-	before := map[*puff]seen{}
-	for _, p := range s.puffs {
-		before[p] = seen{p.y, p.age}
-		if p.y < 0 || p.y >= 1 {
-			t.Fatalf("puff at row %v, want the smoke row", p.y)
+	before := map[*trainsim.Puff]seen{}
+	for _, p := range s.Sim().Puffs() {
+		before[p] = seen{p.Y, p.Age}
+		if p.Y < 0 || p.Y >= 1 {
+			t.Fatalf("puff at row %v, want the smoke row", p.Y)
 		}
 	}
 	s.Step(dt)
-	for _, p := range s.puffs {
-		if b, ok := before[p]; ok && p.y >= b.y {
-			t.Fatalf("puff did not rise: %v -> %v", b.y, p.y)
+	for _, p := range s.Sim().Puffs() {
+		if b, ok := before[p]; ok && p.Y >= b.y {
+			t.Fatalf("puff did not rise: %v -> %v", b.y, p.Y)
 		}
 	}
 	young, old := smokeColour(0), smokeColour(1)
@@ -124,11 +125,11 @@ func TestTrain_PassesAndTrackEmpties(t *testing.T) {
 			s.Step(dt)
 			n++
 		}
-		if el := time.Duration(n) * dt; el > firstWait+dt {
+		if el := time.Duration(n) * dt; el > trainsim.FirstWait+dt {
 			t.Fatalf("seed %d: first train after %v", seed, el)
 		}
-		if s.wait < minWait.Seconds() || s.wait >= (minWait+waitSpread).Seconds() {
-			t.Fatalf("seed %d: next wait %v s", seed, s.wait)
+		if wait := s.Sim().Wait(); wait < trainsim.MinWait.Seconds() || wait >= (trainsim.MinWait+trainsim.WaitSpread).Seconds() {
+			t.Fatalf("seed %d: next wait %v s", seed, wait)
 		}
 		sawBody := false
 		for s.Passing() {
@@ -147,7 +148,7 @@ func TestTrain_PassesAndTrackEmpties(t *testing.T) {
 		}
 		for y := h - Height; y < h-1; y++ {
 			for x := 0; x < w; x++ {
-				if r := s.Glyph(x, y, lowBox(h)); r != 0 && len(s.puffs) == 0 {
+				if r := s.Glyph(x, y, lowBox(h)); r != 0 && len(s.Sim().Puffs()) == 0 {
 					t.Fatalf("seed %d: %q left at (%d,%d) after the train", seed, r, x, y)
 				}
 			}
@@ -163,8 +164,8 @@ func TestTrain_PassesAndTrackEmpties(t *testing.T) {
 func TestTrain_HidesWhenNoRoom(t *testing.T) {
 	const w, h = 100, 30
 	s := newTest(w, h, 3)
-	s.depart(1)
-	s.x = 30
+	s.Sim().Depart(1)
+	s.Sim().SetX(30)
 	s.Step(dt)
 	touching := scene.Box{X0: 20, X1: 60, Y0: 2, Y1: h - Height}
 	for y := 0; y < h; y++ {
@@ -190,8 +191,8 @@ func TestTrain_StripAndGlyphs(t *testing.T) {
 	const w, h = 160, 30
 	s := newTest(w, h, 4)
 	for seed := range 20 {
-		s.depart(1 - 2*(seed%2))
-		s.x = 10
+		s.Sim().Depart(1 - 2*(seed%2))
+		s.Sim().SetX(10)
 		s.Step(dt)
 		for y := 0; y < h; y++ {
 			for x := 0; x < w; x++ {
@@ -236,4 +237,56 @@ func TestTrain_Interface(t *testing.T) {
 	}
 	s.Tick()
 	s.Step(-time.Second)
+}
+
+// The sim's car widths are the widths of the art the renderer draws.
+func TestTrain_SimSizesMatchArt(t *testing.T) {
+	for kind, p := range cars {
+		if got, want := len(p.body[0]), trainsim.KindWidth(kind); got != want {
+			t.Errorf("kind %d: art is %d dots wide, sim says %d", kind, got, want)
+		}
+		if len(p.body) != frameRow-bodyTop {
+			t.Errorf("kind %d: art is %d rows, want %d", kind, len(p.body), frameRow-bodyTop)
+		}
+	}
+	if got, want := len(loco.body[0]), trainsim.KindWidth(trainsim.Loco); got != want {
+		t.Errorf("loco: art is %d dots wide, sim says %d", got, want)
+	}
+	if len(cars) != int(trainsim.Big)+1 {
+		t.Errorf("%d car arts for kinds 0..%d", len(cars), trainsim.Big)
+	}
+	if len(boxCols) != trainsim.Paints {
+		t.Errorf("%d paints, sim has %d", len(boxCols), trainsim.Paints)
+	}
+	// The built art fits the train's width, whichever way it faces.
+	for _, dir := range []int{1, -1} {
+		s := newTest(160, 30, 7)
+		s.Sim().Depart(dir)
+		tr := s.Sim().Train()
+		lo, hi := math.MaxInt, math.MinInt
+		for _, p := range buildArt(tr) {
+			lo, hi = min(lo, p.dx), max(hi, p.dx)
+		}
+		if lo < 0 || hi > tr.W-1 || hi < tr.W-4 {
+			t.Errorf("dir %d: art spans dots %d..%d, want within 0..%d", dir, lo, hi, tr.W-1)
+		}
+	}
+}
+
+func TestTrain_NewFromDrawsOnly(t *testing.T) {
+	sim := trainsim.New(100, 30, rand.New(rand.NewPCG(1, 2)))
+	s := NewFrom(sim)
+	if s.Sim() != sim {
+		t.Fatal("Sim() is not the shared sim")
+	}
+	for range 100 {
+		s.Step(dt)
+	}
+	if sim.Passing() {
+		t.Fatal("a NewFrom scene stepped the sim")
+	}
+	s.Own()
+	for !s.Passing() {
+		s.Step(dt)
+	}
 }

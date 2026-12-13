@@ -10,49 +10,29 @@ import (
 
 	"github.com/v4run/tcal/internal/dots"
 	"github.com/v4run/tcal/internal/scene"
+	trainsim "github.com/v4run/tcal/internal/sim/train"
 )
 
 // Height is the number of rows the strip occupies at the bottom of the
 // screen, the same as classic: the rail, three rows of car and the smoke.
-const Height = 5
+const Height = trainsim.Height
 
 // MinWidth is the narrowest screen the scene will draw on.
-const MinWidth = 40
+const MinWidth = trainsim.MinWidth
 
-// Classic timing, converted from its 100 ms ticks.
 const (
-	step       = 33 * time.Millisecond
-	classicTk  = 100 * time.Millisecond
-	firstWait  = 30 * classicTk   // max wait before the first train
-	minWait    = 600 * classicTk  // minimum wait between trains
-	waitSpread = 1800 * classicTk // extra random wait between trains
-	minCars    = 3                // fewest cars behind the locomotive
-	carSpread  = 6                // cars are minCars..minCars+carSpread-1
-	bigEvery   = 8                // about one car in this many is the big container
+	step  = trainsim.Step
+	speed = trainsim.Speed
 )
-
-// speed is the train's speed in columns per second: classic moves one
-// column per tick.
-const speed = 1 / 0.1
 
 // Strip dot rows (Height*4 = 20): smoke 0-3, car bodies 4-11, frame and
 // wheels 12-15, rail 16-19.
 const (
-	bodyTop  = 4
+	bodyTop  = trainsim.BodyTop
 	frameRow = 12
 	railRow  = 16
-	tieEvery = 8 // dots between rail ties (classic: 4 columns)
-	coupler  = 2 // dots between cars
-)
-
-// Smoke: puffs leave the chimney every puffEvery seconds, rise riseSpeed
-// rows per second, drift back driftSpeed columns per second and fade over
-// puffLife seconds.
-const (
-	puffEvery  = 0.09
-	riseSpeed  = 1.3
-	driftSpeed = 1.5
-	puffLife   = 0.7
+	tieEvery = 8                // dots between rail ties (classic: 4 columns)
+	coupler  = trainsim.Coupler // dots between cars
 )
 
 var (
@@ -63,7 +43,7 @@ var (
 	smokeNew = scene.RGB{R: 200, G: 200, B: 195}
 	smokeOld = scene.RGB{R: 105, G: 105, B: 105}
 	// boxCols are a flatcar's container paints, the harbour's.
-	boxCols = []scene.RGB{
+	boxCols = [trainsim.Paints]scene.RGB{
 		{R: 170, G: 85, B: 70},
 		{R: 190, G: 150, B: 80},
 		{R: 90, G: 125, B: 160},
@@ -84,7 +64,6 @@ type part struct {
 	body   []string
 	col    scene.RGB // body colour, unless paint is set
 	wheels []int     // dot columns of each wheel's left edge
-	paint  bool      // body takes a container paint instead
 }
 
 // loco is the locomotive: cab at the rear, boiler and chimney ahead.
@@ -103,12 +82,9 @@ var loco = part{
 	wheels: []int{2, 9, 16, 21},
 }
 
-// chimney is the dot column of the loco's chimney.
-const chimney = 18
-
-// cars are the rolling stock. The last is the big container, rarer than
-// the rest (see bigEvery).
-var cars = []part{
+// cars are the rolling stock, indexed by the sim's car kinds (Box ..
+// Big). A car of kind FlatSmall takes the container paint its Car carries.
+var cars = [...]part{
 	{ // boxcar with sliding doors
 		body: []string{
 			"################",
@@ -162,7 +138,6 @@ var cars = []part{
 			".#.#.#.#.#.#.#..",
 			".#############..",
 		},
-		paint:  true,
 		wheels: []int{2, 10},
 	},
 	{ // flatcar with the big container
@@ -190,32 +165,40 @@ type pix struct {
 	col    scene.RGB
 }
 
-// puff is a smoke puff in strip-local cells, drifting vx columns per second.
-type puff struct{ x, y, vx, age float64 }
-
 // Scene is the railway.
 type Scene struct {
-	rng       *rand.Rand
-	w, h      int
-	wait      float64 // seconds until the next train while the track is empty
-	train     []pix   // facing its direction of travel
-	tw        int     // train width in dots
-	x         float64 // screen column of the train's left edge
-	dir       int     // +1 rolls right, -1 left, 0 when no train
-	chimX     int     // dot column of the chimney within the train
-	puffs     []*puff
-	puffClock float64
-	puffEvery float64
-	canvas    dots.Canvas // the strip, Height rows
+	sim      *trainsim.Sim
+	own      bool            // whether the scene steps and resizes its sim
+	art      []pix           // the passing train's art, built once per train
+	artTrain *trainsim.Train // the train art was built for
+	canvas   dots.Canvas     // the strip, Height rows
 }
 
 // New returns a w×h scene that draws randomness from rng. The first train
 // arrives within a few seconds.
 func New(w, h int, rng *rand.Rand) *Scene {
-	s := &Scene{rng: rng, puffEvery: puffEvery}
-	s.wait = rng.Float64() * firstWait.Seconds()
-	s.Resize(w, h)
+	s := &Scene{sim: trainsim.New(w, h, rng), own: true}
+	s.Render()
 	return s
+}
+
+// NewFrom returns a scene that draws sim. It does not step or resize sim:
+// whoever owns sim does, and calls Render after.
+func NewFrom(sim *trainsim.Sim) *Scene {
+	s := &Scene{sim: sim}
+	s.Render()
+	return s
+}
+
+// Sim is the simulation the scene draws.
+func (s *Scene) Sim() *trainsim.Sim { return s.sim }
+
+// Own makes a scene from NewFrom the owner of its sim: from then on its
+// Step and Resize drive the sim too, as a scene from New does. Whoever
+// owned the sim before must stop driving it.
+func (s *Scene) Own() {
+	s.own = true
+	s.Render()
 }
 
 // Interval is the delay between Ticks.
@@ -224,159 +207,90 @@ func (s *Scene) Interval() time.Duration { return step }
 // Tick advances one interval.
 func (s *Scene) Tick() { s.Step(step) }
 
-// Resize changes the screen size. A train in progress keeps rolling.
+// Resize changes the screen size. A train in progress keeps rolling. A scene
+// from NewFrom leaves resizing to the sim's owner and only redraws.
 func (s *Scene) Resize(w, h int) {
-	s.w, s.h = max(w, 0), max(h, 0)
-	s.cull()
-	s.canvas.Reset(s.w, Height)
-	s.render()
+	if s.own {
+		s.sim.Resize(w, h)
+	}
+	s.Render()
 }
 
 // Step advances the train and its smoke by dt, or counts down to the next.
+// A scene from NewFrom leaves stepping to the sim's owner and only redraws.
 func (s *Scene) Step(dt time.Duration) {
-	sec := max(dt, 0).Seconds()
-	s.smoke(sec)
-	switch {
-	case s.dir != 0:
-		s.x += float64(s.dir) * speed * sec
-		s.cull()
-	default:
-		if s.wait -= sec; s.wait <= 0 {
-			dir := 1
-			if s.rng.IntN(2) == 0 {
-				dir = -1
-			}
-			s.depart(dir)
-			s.wait = minWait.Seconds() + s.rng.Float64()*waitSpread.Seconds()
-		}
+	if s.own {
+		s.sim.Step(dt)
 	}
-	s.render()
+	s.Render()
 }
 
 // Glyph returns the rune at screen (x, y), or 0 for empty. The scene hides
 // whole when its strip would touch the calendar box b.
 func (s *Scene) Glyph(x, y int, b scene.Box) rune {
-	if s.w < MinWidth || b.Y1 >= s.h-Height {
+	w, h := s.sim.Size()
+	if w < MinWidth || b.Y1 >= h-Height {
 		return 0
 	}
-	return s.canvas.Glyph(x, y-(s.h-Height))
+	return s.canvas.Glyph(x, y-(h-Height))
 }
 
 // RGB returns the colour of the glyph at (x, y).
 func (s *Scene) RGB(x, y int, _ scene.Box) scene.RGB {
-	return s.canvas.RGB(x, y-(s.h-Height))
+	_, h := s.sim.Size()
+	return s.canvas.RGB(x, y-(h-Height))
 }
 
 // Passing reports whether a train is on the screen or entering it.
-func (s *Scene) Passing() bool { return s.dir != 0 }
+func (s *Scene) Passing() bool { return s.sim.Passing() }
 
-// depart assembles a random train just off the edge it enters from.
-func (s *Scene) depart(dir int) {
-	s.train = s.train[:0]
-	x := 0
-	add := func(p part, body scene.RGB) {
+// buildArt draws a train, right-facing and mirrored for Dir < 0, from the
+// sim's cars.
+func buildArt(t *trainsim.Train) []pix {
+	var art []pix
+	add := func(p part, x int, body scene.RGB) {
 		for r, row := range p.body {
 			for c, ch := range row {
 				if ch == '#' {
-					s.train = append(s.train, pix{x + c, bodyTop + r, body})
+					art = append(art, pix{x + c, bodyTop + r, body})
 				}
 			}
 		}
 		w := len(p.body[0])
 		for c := 1; c < w-1; c++ {
-			s.train = append(s.train, pix{x + c, frameRow, ironCol})
+			art = append(art, pix{x + c, frameRow, ironCol})
 		}
 		for _, wx := range p.wheels {
 			for r, row := range wheel {
 				for c, ch := range row {
 					if ch == '#' {
-						s.train = append(s.train, pix{x + wx + c, frameRow + 1 + r, ironCol})
+						art = append(art, pix{x + wx + c, frameRow + 1 + r, ironCol})
 					}
 				}
 			}
 		}
-		x += w
 	}
-	paint := s.painter()
-	for range minCars + s.rng.IntN(carSpread) {
-		i := s.rng.IntN(len(cars) - 1)
-		if s.rng.IntN(bigEvery) == 0 {
-			i = len(cars) - 1
+	for _, c := range t.Cars {
+		if c.Kind == trainsim.Loco {
+			add(loco, c.X, loco.col)
+			continue
 		}
-		c := cars[i].col
-		if cars[i].paint {
-			c = paint()
+		col := cars[c.Kind].col
+		if c.Paint != trainsim.NoPaint {
+			col = boxCols[c.Paint]
 		}
-		add(cars[i], c)
+		add(cars[c.Kind], c.X, col)
+		x := c.X + c.Width()
 		for d := range coupler + 2 {
-			s.train = append(s.train, pix{x - 1 + d, frameRow + 1, ironCol})
-		}
-		x += coupler
-	}
-	s.chimX = x + chimney
-	add(loco, loco.col)
-	s.tw = x
-
-	s.dir = dir
-	if dir < 0 {
-		for i := range s.train {
-			s.train[i].dx = s.tw - 1 - s.train[i].dx
-		}
-		s.chimX = s.tw - 1 - s.chimX
-		s.x = float64(s.w)
-	} else {
-		s.x = -float64(s.tw) / 2
-	}
-	s.puffClock = 0
-}
-
-// cull clears the train once it has fully left the screen.
-func (s *Scene) cull() {
-	if s.dir == 0 {
-		return
-	}
-	w := float64(s.tw) / 2
-	if (s.dir > 0 && s.x >= float64(s.w)) || (s.dir < 0 && s.x+w <= 0) {
-		s.dir, s.train = 0, s.train[:0]
-	}
-}
-
-// painter returns a source of container paints in which neighbours differ.
-func (s *Scene) painter() func() scene.RGB {
-	prev := -1
-	return func() scene.RGB {
-		i := s.rng.IntN(len(boxCols))
-		if i == prev {
-			i = (i + 1) % len(boxCols)
-		}
-		prev = i
-		return boxCols[i]
-	}
-}
-
-// smoke ages, lifts and drops puffs, and puffs new ones from the chimney
-// while a train runs.
-func (s *Scene) smoke(sec float64) {
-	kept := s.puffs[:0]
-	for _, p := range s.puffs {
-		p.age += sec
-		p.y -= riseSpeed * sec
-		p.x += p.vx * sec
-		if p.age < puffLife && p.y >= 0 {
-			kept = append(kept, p)
+			art = append(art, pix{x - 1 + d, frameRow + 1, ironCol})
 		}
 	}
-	s.puffs = kept
-	if s.dir == 0 {
-		return
+	if t.Dir < 0 {
+		for i := range art {
+			art[i].dx = t.W - 1 - art[i].dx
+		}
 	}
-	for s.puffClock += sec; s.puffClock >= s.puffEvery; s.puffClock -= s.puffEvery {
-		s.puffs = append(s.puffs, &puff{
-			x:  s.x + float64(s.chimX)/2 + (s.rng.Float64()-0.5)*0.5,
-			y:  float64(bodyTop-1) / 4,
-			vx: -float64(s.dir) * driftSpeed,
-		})
-	}
+	return art
 }
 
 // smokeColour fades a puff from near white to grey over its life (f 0..1).
@@ -386,13 +300,18 @@ func smokeColour(f float64) scene.RGB {
 	return scene.RGB{R: l(smokeNew.R, smokeOld.R), G: l(smokeNew.G, smokeOld.G), B: l(smokeNew.B, smokeOld.B)}
 }
 
-// render redraws the strip: rail, train, then smoke.
-func (s *Scene) render() {
+// Render redraws the strip from the sim as it is now: rail, train, then
+// smoke.
+func (s *Scene) Render() {
+	w, _ := s.sim.Size()
+	if cw, ch := s.canvas.Size(); cw != w || ch != Height {
+		s.canvas.Reset(w, Height)
+	}
 	s.canvas.Clear()
-	if s.w == 0 {
+	if w == 0 {
 		return
 	}
-	for dx := range s.w * 2 {
+	for dx := range w * 2 {
 		x := float64(dx) / 2
 		s.canvas.Dot(x, float64(railRow)/4, railCol)
 		if dx%tieEvery >= tieEvery-2 {
@@ -400,18 +319,24 @@ func (s *Scene) render() {
 			s.canvas.Dot(x, float64(railRow+2)/4, railCol)
 		}
 	}
-	if s.dir != 0 {
-		for _, p := range s.train {
-			s.canvas.Dot(s.x+float64(p.dx)/2, float64(p.dy)/4, p.col)
+	if t := s.sim.Train(); t != nil {
+		if t != s.artTrain {
+			s.art, s.artTrain = buildArt(t), t
 		}
+		x := s.sim.X()
+		for _, p := range s.art {
+			s.canvas.Dot(x+float64(p.dx)/2, float64(p.dy)/4, p.col)
+		}
+	} else {
+		s.art, s.artTrain = nil, nil
 	}
-	for _, p := range s.puffs {
-		f := p.age / puffLife
+	for _, p := range s.sim.Puffs() {
+		f := p.Age / trainsim.PuffLife
 		c := smokeColour(f)
-		s.canvas.Dot(p.x, p.y, c)
+		s.canvas.Dot(p.X, p.Y, c)
 		if f < 0.45 { // a young puff is a little cluster
-			s.canvas.Dot(p.x+0.5, p.y, c)
-			s.canvas.Dot(p.x, p.y+0.25, c)
+			s.canvas.Dot(p.X+0.5, p.Y, c)
+			s.canvas.Dot(p.X, p.Y+0.25, c)
 		}
 	}
 }
