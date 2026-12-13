@@ -165,7 +165,7 @@ tcal --bg trees --bg-style pixel
 
 `--bg-ppc N` (config key `bg-ppc`) sets the pixels per cell column, `2`–`32`, default `8`. Lower is cheaper and softer.
 
-`seasons` and `trees` have pixel versions; every other background uses its smooth version under `--bg-style pixel`. Pixel trees add lamp light and, at Christmas, Christmas lights. Every holiday has pixel art in both: `seasons` draws its holiday scene in the margin, and `trees` dress themselves for the days they celebrate.
+Every background has a pixel version except `life`, `langton`, `automaton` and `ants`, which keep their classic look under `--bg-style pixel`. Pixel trees add lamp light and, at Christmas, Christmas lights. Every holiday has pixel art in both `seasons` and `trees`: `seasons` draws its holiday scene in the margin, and `trees` dress themselves for the days they celebrate. `coast` has pixel New Year fireworks over the sea.
 
 **Fallback.** Pixel falls back silently to smooth, with the same output as `--bg-style smooth`, when:
 
