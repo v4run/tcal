@@ -1,7 +1,9 @@
 // Package trees is the pixel trees background: the trees simulation
 // (internal/treesim) drawn as soft shapes into a pixels.Canvas. Branches are
 // anti-aliased lines, crowns are clusters of soft leaf discs, and the bench,
-// lamp, falling leaves, snow and bird are small shapes.
+// lamp, falling leaves, snow and bird are small shapes. The lamp lights
+// what is near it, and at Christmas the trees and the festoon under the
+// calendar carry fairy lights and the trees a star.
 //
 // Holidays the pixel scene has no art for (New Year, Diwali, Onam,
 // Halloween and the birthday) are handed to a braille renderer
@@ -68,6 +70,7 @@ type Scene struct {
 	braille *smoothtrees.Scene
 
 	leafPts [6][2]float64 // scratch outline, reused every Paint
+	light   lamp          // the lamp's light this frame
 }
 
 // New returns a w×h scene that draws randomness from rng, exactly as
@@ -162,17 +165,33 @@ func (s *Scene) Paint(c *pixels.Canvas, b scene.Box) {
 	if !s.Painting() || w == 0 || h == 0 {
 		return
 	}
-	cw, ch := c.Cell()
-	p := painter{c: c, kx: cw / 2, ky: ch / 4, u: math.Min(cw/2, ch/4)}
+	p := s.painter(c)
 	lk := s.sim.Look()
 
+	// The lamp's glow and pool go down first, under all they light.
+	s.setLight(p)
 	s.paintGround(p, lk, w)
+	s.paintLight(p)
+	s.paintCarpet(p, lk)
+	xmas := s.sim.Celebrating(events.Christmas)
 	for _, t := range s.sim.Trees() {
 		s.paintTree(p, lk, t)
+		if xmas {
+			s.paintLights(p, t)
+		}
+	}
+	if xmas {
+		s.paintFestoon(p) // behind the lamp post it hangs from
 	}
 	s.paintPark(p, lk)
 	s.paintFalling(p, lk)
 	s.paintBird(p)
+}
+
+// painter returns the painter for c.
+func (s *Scene) painter(c *pixels.Canvas) painter {
+	cw, ch := c.Cell()
+	return painter{c: c, kx: cw / 2, ky: ch / 4, u: math.Min(cw/2, ch/4)}
 }
 
 // painter converts the simulation's dots to canvas pixels: dot (x, y)
@@ -189,8 +208,7 @@ func (p painter) at(x, y float64) (float64, float64) { return x * p.kx, y * p.ky
 // mid is the pixel position of dot (x, y)'s centre.
 func (p painter) mid(x, y float64) (float64, float64) { return (x + 0.5) * p.kx, (y + 0.5) * p.ky }
 
-// paintGround draws the ground band and the season's carpet of fallen
-// leaves, or soft drifts of snow in winter.
+// paintGround draws the ground band, under a layer of snow in winter.
 func (s *Scene) paintGround(p painter, lk treesim.Look, w int) {
 	ground := s.sim.Ground()
 	_, top := p.at(0, ground+0.7)
@@ -202,14 +220,21 @@ func (s *Scene) paintGround(p painter, lk treesim.Look, w int) {
 		_, st := p.at(0, ground+0.2)
 		p.c.Polygon([][2]float64{{0, st}, {W, st}, {W, top}, {0, top}}, snowCol, 0.35)
 	}
+}
+
+// paintCarpet draws the season's carpet of fallen leaves, or soft drifts
+// of snow in winter.
+func (s *Scene) paintCarpet(p painter, lk treesim.Look) {
 	for _, l := range s.sim.Carpet() {
 		x, y := p.mid(l.X+0.5, l.Y)
 		if lk.Bare {
-			p.c.Ellipse(x, y+0.4*p.u, 2.4*p.u, 0.7*p.u, 0, snowCol, 0.3)
+			col, a := s.lit(snowCol, 0.3, x, y, 1)
+			p.c.Ellipse(x, y+0.4*p.u, 2.4*p.u, 0.7*p.u, 0, col, a)
 			continue
 		}
 		h := treesim.Hash(int(l.X*7), int(l.Y), 3)
-		p.c.Ellipse(x, y+0.15*p.u, 1.1*p.u, 0.45*p.u, (h-0.5)*0.6, l.Col, 0.8)
+		col, a := s.lit(l.Col, 0.8, x, y, 1)
+		p.c.Ellipse(x, y+0.15*p.u, 1.1*p.u, 0.45*p.u, (h-0.5)*0.6, col, a)
 	}
 }
 
@@ -236,12 +261,13 @@ func (s *Scene) paintTree(p painter, lk treesim.Look, t treesim.Tree) {
 		ax, ay := px(l.X0, l.Y0)
 		bx, by := px(l.X1, l.Y1)
 		r := math.Max(0.6, l.Width*p.u*0.45)
+		bark, ba := s.lit(barkCol, barkA, (ax+bx)/2, (ay+by)/2, 0.5)
 		if i == 0 {
 			// The trunk tapers up from a flared foot.
-			p.c.Polygon([][2]float64{{ax - 1.8*r, ay}, {ax + 1.8*r, ay}, {ax + 1.15*r, ay - 2*r}, {bx + 0.8*r, by}, {bx - 0.8*r, by}, {ax - 1.15*r, ay - 2*r}}, barkCol, barkA)
+			p.c.Polygon([][2]float64{{ax - 1.8*r, ay}, {ax + 1.8*r, ay}, {ax + 1.15*r, ay - 2*r}, {bx + 0.8*r, by}, {bx - 0.8*r, by}, {ax - 1.15*r, ay - 2*r}}, bark, ba)
 			continue
 		}
-		p.c.Line(ax, ay, bx, by, r, barkCol, barkA)
+		p.c.Line(ax, ay, bx, by, r, bark, ba)
 		if lk.Bare && l.Width < 3 {
 			// Snow settles on the upper side of the thinner branches, the
 			// more the flatter they lie.
@@ -249,7 +275,8 @@ func (s *Scene) paintTree(p painter, lk treesim.Look, t treesim.Tree) {
 			flat := math.Abs(dx) / math.Max(math.Hypot(dx, dy), 1e-9)
 			if flat > 0.3 {
 				lift := r * 0.7
-				p.c.Line(ax, ay-lift, bx, by-lift, math.Max(0.5, r*0.55), snowCol, 0.75*flat)
+				col, a := s.lit(snowCol, 0.75*flat, (ax+bx)/2, (ay+by)/2, 1)
+				p.c.Line(ax, ay-lift, bx, by-lift, math.Max(0.5, r*0.55), col, a)
 			}
 		}
 	}
@@ -259,7 +286,8 @@ func (s *Scene) paintTree(p painter, lk treesim.Look, t treesim.Tree) {
 	shade := scale(lk.Crown[len(lk.Crown)-1], 0.6)
 	for _, tp := range t.Tips {
 		x, y := px(tp.X, tp.Y+tp.R*0.05)
-		p.c.Disc(x, y, tp.R*0.75*p.u, shade, shadeA)
+		col, a := s.lit(shade, shadeA, x, y, 1)
+		p.c.Disc(x, y, tp.R*0.75*p.u, col, a)
 	}
 	for i, tp := range t.Tips {
 		area := math.Pi * tp.R * tp.R
@@ -275,12 +303,15 @@ func (s *Scene) paintTree(p painter, lk treesim.Look, t treesim.Tree) {
 			x, y := px(tp.X+rr*math.Cos(a), tp.Y+rr*math.Sin(a)*0.85+tp.R*0.1)
 			col := scale(lk.Crown[int(h2*1000)%len(lk.Crown)], 0.9+0.2*up)
 			r := tp.R * (leafMinR + leafVarR*h3) * p.u
+			l := s.lightAt(x, y)
 			if lk.AccentP > 0 && h2 < lk.AccentP {
 				// Blossom: smaller and a little brighter.
-				p.c.Disc(x, y, r*0.55, lk.Accent, 0.75)
+				bc, ba := s.tint(lk.Accent, 0.75, l)
+				p.c.Disc(x, y, r*0.55, bc, ba)
 				continue
 			}
-			p.c.Disc(x, y, r, col, leafA)
+			col, la := s.tint(col, leafA, l)
+			p.c.Disc(x, y, r, col, la)
 		}
 	}
 }
@@ -294,16 +325,21 @@ func (s *Scene) paintPark(p painter, lk treesim.Look) {
 	}
 	bx, by := pk.BenchX, pk.BenchY
 	bw := float64(treesim.BenchW)
+	// The bench takes half the lamp's light, as the limbs do.
+	mx, my := p.mid(bx+bw/2, by+float64(treesim.BenchH)/2)
+	bl := s.lightAt(mx, my) * 0.5
+	wood, wa := s.tint(woodCol, parkA, bl)
+	iron, ia := s.tint(ironCol, parkA, bl)
 	slat := func(y, h float64) {
 		x0, y0 := p.at(bx+0.3, by+y)
 		x1, y1 := p.at(bx+bw-0.3, by+y+h)
 		r := (y1 - y0) / 2
-		p.c.Line(x0+r, (y0+y1)/2, x1-r, (y0+y1)/2, r, woodCol, parkA)
+		p.c.Line(x0+r, (y0+y1)/2, x1-r, (y0+y1)/2, r, wood, wa)
 	}
 	post := func(x, y0, y1 float64) {
 		ax, ay := p.mid(bx+x, by+y0)
 		_, by1 := p.mid(bx+x, by+y1)
-		p.c.Line(ax, ay, ax, by1, 0.45*p.u, ironCol, parkA)
+		p.c.Line(ax, ay, ax, by1, 0.45*p.u, iron, ia)
 	}
 	// Back posts and legs first, the slats over them.
 	post(2, 0.5, 6)
@@ -316,7 +352,8 @@ func (s *Scene) paintPark(p painter, lk treesim.Look) {
 	if lk.Bare {
 		x0, y := p.at(bx+0.5, by-0.3)
 		x1, _ := p.at(bx+bw-0.5, by-0.3)
-		p.c.Line(x0, y, x1, y, 0.5*p.u, snowCol, 0.85)
+		col, a := s.tint(snowCol, 0.85, 2*bl)
+		p.c.Line(x0, y, x1, y, 0.5*p.u, col, a)
 	}
 	if !pk.Lamp {
 		return
@@ -348,39 +385,47 @@ func (s *Scene) paintFalling(p painter, lk treesim.Look) {
 		x, y := p.mid(f.X, f.Y)
 		// Faster flakes are nearer: a little larger and brighter.
 		k := math.Min(1, math.Max(0, (f.Rest-3.5)/3))
-		p.c.Disc(x, y, (0.35+0.25*k)*p.u, flakeCol, 0.55+0.35*k)
+		col, a := s.lit(flakeCol, 0.55+0.35*k, x, y, 1)
+		p.c.Disc(x, y, (0.35+0.25*k)*p.u, col, a)
 	}
 	petals := s.sim.Season() == seasons.Spring || s.sim.Celebrating(events.Onam)
 	for i, l := range s.sim.Leaves() {
-		a := fallA
-		if l.Rest > treesim.RestTime {
-			a *= math.Max(0, 1-(l.Rest-treesim.RestTime)/treesim.FadeTime)
+		s.paintLeaf(p, lk, i, l, petals)
+	}
+}
+
+// paintLeaf draws the i-th falling or resting leaf l: a petal when petals,
+// a clump of snow in winter.
+func (s *Scene) paintLeaf(p painter, lk treesim.Look, i int, l treesim.Leaf, petals bool) {
+	a := fallA
+	if l.Rest > treesim.RestTime {
+		a *= math.Max(0, 1-(l.Rest-treesim.RestTime)/treesim.FadeTime)
+	}
+	if a <= 0 {
+		return
+	}
+	x, y := p.mid(l.X+0.5, l.Y)
+	col, a := s.lit(l.Col, a, x, y, 1)
+	resting := l.Rest >= 0
+	switch {
+	case lk.Bare:
+		p.c.Disc(x, y, 0.6*p.u, col, a)
+	case petals:
+		if resting {
+			p.c.Ellipse(x, y, 0.9*p.u, 0.4*p.u, 0, col, a)
+			return
 		}
-		if a <= 0 {
-			continue
+		// Tumbling: it turns and foreshortens as it flips edge-on.
+		ry := 0.5 * p.u * (0.4 + 0.6*math.Abs(math.Cos(l.Phase*1.7)))
+		p.c.Ellipse(x, y, 0.9*p.u, ry, l.Phase, col, a)
+	default:
+		angle := float64(i%3-1) * 0.3
+		flip := 1.0
+		if !resting {
+			angle = 0.9*math.Cos(l.Phase) + float64(i%3-1)*0.4
+			flip = 0.35 + 0.65*math.Abs(math.Cos(l.Phase*1.3))
 		}
-		x, y := p.mid(l.X+0.5, l.Y)
-		resting := l.Rest >= 0
-		switch {
-		case lk.Bare:
-			p.c.Disc(x, y, 0.6*p.u, l.Col, a)
-		case petals:
-			if resting {
-				p.c.Ellipse(x, y, 0.9*p.u, 0.4*p.u, 0, l.Col, a)
-				continue
-			}
-			// Tumbling: it turns and foreshortens as it flips edge-on.
-			ry := 0.5 * p.u * (0.4 + 0.6*math.Abs(math.Cos(l.Phase*1.7)))
-			p.c.Ellipse(x, y, 0.9*p.u, ry, l.Phase, l.Col, a)
-		default:
-			angle := float64(i%3-1) * 0.3
-			flip := 1.0
-			if !resting {
-				angle = 0.9*math.Cos(l.Phase) + float64(i%3-1)*0.4
-				flip = 0.35 + 0.65*math.Abs(math.Cos(l.Phase*1.3))
-			}
-			p.c.Polygon(s.leaf(x, y, 1.2*p.u, 0.55*p.u*flip, angle), l.Col, a)
-		}
+		p.c.Polygon(s.leaf(x, y, 1.2*p.u, 0.55*p.u*flip, angle), col, a)
 	}
 }
 
@@ -408,12 +453,13 @@ func (s *Scene) paintBird(p painter) {
 	if !ok {
 		return
 	}
-	col := s.sim.BirdColor()
-	dark := scale(col, 0.7)
 	d, u := b.Dir, p.u
 	// Feet at the bottom of dot row b.Y.
 	fx, fy := p.mid(b.X, b.Y)
 	fy += 0.5 * p.ky
+	l := s.lightAt(fx, fy-1.5*u)
+	col, _ := s.tint(s.sim.BirdColor(), 1, l)
+	dark, _ := s.tint(scale(s.sim.BirdColor(), 0.7), 1, l)
 	if b.Flying {
 		bx, by := fx, fy-1.5*u
 		beat := math.Sin(b.Flap * 14)
