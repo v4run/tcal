@@ -75,7 +75,8 @@ Create the package, with exported type `Sim` and constructor `func New(w, h int,
 - exported constants and functions (`Height`, `MinWidth`, `HourFraction`, `Celebrates` and so on) re-exported from the sim where they moved, so `internal/tui` compiles untouched.
 
 **`Scene` holds `sim *<name>sim.Sim`.** It gains:
-- `func NewFrom(s *<name>sim.Sim) *Scene`, a renderer over an existing sim (shared pointer, not a copy);
+- `func NewFrom(s *<name>sim.Sim) *Scene`, a renderer over an existing sim (shared pointer, not a copy). As in smooth trees, a `NewFrom` scene only draws: its `Step` and `Resize` leave the sim alone until `Own()` is called;
+- `func (s *Scene) Own()`, which makes the scene step and resize the sim itself (used by the fallback);
 - `func (s *Scene) Sim() *<name>sim.Sim`.
 
 **`Step`, `Resize` and `SetTime` delegate to the sim, then redraw as before.** Where the old code learned the box in `Glyph`, `Glyph` calls `sim.SetBox(b)` at that same moment.
@@ -127,7 +128,7 @@ func (s *Scene) Sim() *<name>sim.Sim
 - `Paint(c *pixels.Canvas, b scene.Box)` calls `sim.SetBox(b)` first when the sim has it, then draws the look from the spec. Convert dots to pixels with the canvas cell size (`cw, ch := c.Cell()`): a dot at (dx, dy) sits at `((dx+0.5)*cw/2, (dy+0.5)*ch/4)`.
 - `Painting()` returns `true`.
 - `Glyph` returns 0 and `RGB` returns zero.
-- `Smooth()` returns `smooth<name>.NewFrom(s.sim)`.
+- `Smooth()` returns `smooth<name>.NewFrom(s.sim)` after calling `Own()` on it, so the fallback scene keeps the motion going.
 
 **Hidden art.** Wherever the smooth `Glyph` hides art (no room, box too low), `Paint` paints none of it.
 

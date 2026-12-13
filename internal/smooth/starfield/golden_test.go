@@ -12,6 +12,7 @@ import (
 	"github.com/v4run/tcal/internal/scenetest"
 )
 
+// 1200 is mid-comet (the first comet flies at steps ~900-1500).
 func TestGolden_Smooth(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -26,7 +27,7 @@ func TestGolden_Smooth(t *testing.T) {
 			var got strings.Builder
 			blank := true
 			steps := 0
-			for _, at := range []int{30, 300, 1800} {
+			for _, at := range []int{30, 300, 1200, 1800} {
 				for ; steps < at; steps++ {
 					s.Step(33 * time.Millisecond)
 				}
