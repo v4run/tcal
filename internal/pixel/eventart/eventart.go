@@ -103,23 +103,6 @@ func columnHeight(h, minH, maxH int) int {
 	return ch
 }
 
-// teardrop appends to p[:0] a flame outline with its round bottom at
-// (x, y), half-width hw, height h and its tip pushed sideways by lean, all
-// in pixels, and returns it.
-func teardrop(p [][2]float64, x, y, hw, h, lean float64) [][2]float64 {
-	const steps = 18
-	p = p[:0]
-	for i := range steps {
-		u := 2 * math.Pi * float64(i) / steps
-		// X peaks near 0.77 at u≈2.2; normalise to hw. Y runs -1 (tip) to 1.
-		X := math.Sin(u) * math.Pow(math.Sin(u/2), 1.4) / 0.77
-		Y := -math.Cos(u)
-		up := (1 - Y) / 2 // 0 at the bottom, 1 at the tip
-		p = append(p, [2]float64{x + hw*X + lean*up*up, y - h*up})
-	}
-	return p
-}
-
 // Sway: a hanging thing swings swayAmp columns either side of its anchor,
 // once every swayPeriod seconds. Copied from internal/smooth/eventart.
 const (

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/v4run/tcal/internal/events"
+	"github.com/v4run/tcal/internal/pixel/art"
 	"github.com/v4run/tcal/internal/pixels"
 	"github.com/v4run/tcal/internal/scene"
 	smootheventart "github.com/v4run/tcal/internal/smooth/eventart"
@@ -145,11 +146,11 @@ func (v *vishu) Paint(c *pixels.Canvas, b scene.Box) {
 		col := lerp(flameTip, flameCol, 0.4+0.6*k[i])
 		x, y := ox+(1.5+2*float64(i))*cw, oy+ch+0.06*ch
 		s := flameShapes[v.shape[i]]
-		h := s.h * ch
+		h := s.H * ch
 		c.Glow(x, y-0.45*h, min(0.9*cw, float64(r.X0+r.W)*cw-x), 0.6*ch, col, 0.18+0.1*k[i])
-		v.pts = teardrop(v.pts, x, y, 0.36*cw, h, s.lean*cw)
+		v.pts = art.Teardrop(v.pts, x, y, 0.36*cw, h, s.Lean*cw)
 		c.Polygon(v.pts, col, 0.95)
-		v.pts = teardrop(v.pts, x, y-0.05*ch, 0.17*cw, 0.5*h, 0.5*s.lean*cw)
+		v.pts = art.Teardrop(v.pts, x, y-0.05*ch, 0.17*cw, 0.5*h, 0.5*s.Lean*cw)
 		c.Polygon(v.pts, lerp(flameCol, flameCore, 0.5+0.4*k[i]), 0.9)
 	}
 }

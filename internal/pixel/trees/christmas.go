@@ -58,16 +58,18 @@ func (s *Scene) bulb(p painter, x, y float64, i int) {
 }
 
 // paintLights hangs t's strands of fairy lights from its lowest twigs, on a
-// thin wire, and crowns its highest twig with a star.
-func (s *Scene) paintLights(p painter, t treesim.Tree) {
+// thin wire, and with star crowns its highest twig with a star.
+func (s *Scene) paintLights(p painter, t treesim.Tree, star bool) {
 	place := s.sim.Placer(t)
 	for _, st := range s.sim.Strands(t) {
-		// The wire, through the strand's dots so it follows the sway.
+		// The wire, through the strand's dots so it follows the sway. It
+		// runs through the points themselves, which lie in the dots smooth
+		// draws the wire in.
 		px, py := place(st.Twig.X, st.Twig.Y)
-		x0, y0 := p.mid(px, py)
+		x0, y0 := p.at(px, py)
 		for d := bulbGap; d <= strandLen; d += bulbGap {
 			qx, qy := place(st.Twig.X, st.Twig.Y-float64(d))
-			x1, y1 := p.mid(qx, qy)
+			x1, y1 := p.at(qx, qy)
 			p.c.Line(x0, y0, x1, y1, wireR*p.u, wireCol, wireA)
 			x0, y0 = x1, y1
 		}
@@ -75,6 +77,9 @@ func (s *Scene) paintLights(p painter, t treesim.Tree) {
 			x, y := place(st.Twig.X, st.Twig.Y-float64(d))
 			s.bulb(p, x, y, t.Seed*100+st.Slice*10+d)
 		}
+	}
+	if !star {
+		return
 	}
 	top := s.sim.Star(t)
 	x, y := place(top.X, top.Y+2)
@@ -112,9 +117,9 @@ func (s *Scene) paintFestoon(p painter) {
 			u := d / span
 			return a[0] + d, a[1] + (b[1]-a[1])*u + sag*4*u*(1-u)
 		}
-		x0, y0 := p.mid(at(0))
+		x0, y0 := p.at(at(0))
 		for d := 2.0; d < span+2; d += 2 {
-			x1, y1 := p.mid(at(math.Min(d, span)))
+			x1, y1 := p.at(at(math.Min(d, span)))
 			p.c.Line(x0, y0, x1, y1, wireR*p.u, wireCol, wireA)
 			x0, y0 = x1, y1
 		}

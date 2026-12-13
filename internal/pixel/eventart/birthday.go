@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/v4run/tcal/internal/events"
+	"github.com/v4run/tcal/internal/pixel/art"
 	"github.com/v4run/tcal/internal/pixels"
 	"github.com/v4run/tcal/internal/scene"
 	smootheventart "github.com/v4run/tcal/internal/smooth/eventart"
@@ -38,9 +39,7 @@ const (
 )
 
 var (
-	frostingCol = scene.RGB{R: 230, G: 222, B: 210} // cream
-	spongeCol   = scene.RGB{R: 200, G: 120, B: 140} // rose
-	candleCols  = [...]scene.RGB{
+	candleCols = [...]scene.RGB{
 		{R: 120, G: 165, B: 210}, // blue
 		{R: 215, G: 135, B: 165}, // pink
 		{R: 125, G: 190, B: 150}, // mint
@@ -78,6 +77,7 @@ type birthdayArt struct {
 	cols     [candleMax]scene.RGB
 	confetti [confettiN]confetto
 	pts      [][2]float64 // scratch for polygons
+	pen      art.Pen
 }
 
 func init() {
@@ -163,8 +163,8 @@ func (b *birthdayArt) Paint(c *pixels.Canvas, bx scene.Box) {
 	pl := at(cakeW/2.0, 6.8)
 	c.Ellipse(pl[0], pl[1], 0.48*cakeW*cw, 0.12*ch, 0, scale(plateCol, 0.75), 0.9)
 	c.Ellipse(pl[0], pl[1]-0.03*ch, 0.45*cakeW*cw, 0.07*ch, 0, plateCol, 0.9)
-	b.tier(c, at, 0.25, 12.75, 4, 6.72, 6.2, 5)
-	b.tier(c, at, 2.1, 10.9, 2, 3.98, 0, 4)
+	b.pen.CakeTier(c, at, 0.25, 12.75, 4, 6.72, 6.2, 5)
+	b.pen.CakeTier(c, at, 2.1, 10.9, 2, 3.98, 0, 4)
 
 	// Candles on the top tier, each flame with its own small glow kept
 	// inside the region.
@@ -172,76 +172,10 @@ func (b *birthdayArt) Paint(c *pixels.Canvas, bx scene.Box) {
 	for i := range b.n {
 		x := float64(b.candleX(i)) + 0.5
 		k := 0.5 + 0.5*math.Sin(diyaGlow*b.t+b.glow[i])
-		b.candle(c, at, x, b.cols[i])
+		b.pen.Candle(c, at, x, b.cols[i])
 		f := at(x, 1.06)
-		b.flame(c, f[0], f[1], cw, ch, top, flameShapes[b.shape[i]], k)
+		b.pen.CandleFlame(c, f[0], f[1], cw, ch, top, flameShapes[b.shape[i]], k)
 	}
-}
-
-// tier draws a cake tier spanning cake-local columns x0..x1 and rows
-// y0..y1: rose sponge shaded toward the right, a cream filling at row fill
-// (0 for none), and cream icing over the top with drips of uneven length,
-// drips of them in all.
-func (b *birthdayArt) tier(c *pixels.Canvas, at func(x, y float64) [2]float64, x0, x1, y0, y1, fill float64, drips int) {
-	cw, ch := (at(1, 0)[0] - at(0, 0)[0]), (at(0, 1)[1] - at(0, 0)[1])
-	rnd := 0.12 // corner rounding, in rows
-	body := []([2]float64){
-		at(x0, y0+0.1), at(x1, y0+0.1), at(x1, y1-rnd), at(x1-0.15, y1), at(x0+0.15, y1), at(x0, y1-rnd),
-	}
-	c.Polygon(body, scale(spongeCol, 0.8), 0.92)
-	w := x1 - x0
-	c.Polygon([][2]float64{at(x0, y0+0.1), at(x1-0.22*w, y0+0.1), at(x1-0.22*w, y1), at(x0+0.15, y1), at(x0, y1-rnd)}, spongeCol, 0.92)
-	c.Polygon([][2]float64{at(x0+0.04*w, y0+0.1), at(x0+0.1*w, y0+0.1), at(x0+0.1*w, y1-0.05), at(x0+0.04*w, y1-0.08)},
-		lerp(spongeCol, frostingCol, 0.25), 0.6)
-	if fill > 0 {
-		l, rr := at(x0+0.05, fill), at(x1-0.05, fill)
-		c.Line(l[0], l[1], rr[0], rr[1], 0.07*ch, scale(frostingCol, 0.85), 0.85)
-	}
-	// Icing: a band over the top with a rounded lip, and drips hanging
-	// from it at a hashed length each.
-	ice := [][2]float64{at(x0-0.05, y0+0.05), at(x0+0.1, y0-0.02), at(x1-0.1, y0-0.02), at(x1+0.05, y0+0.05), at(x1+0.05, y0+0.36), at(x0-0.05, y0+0.36)}
-	c.Polygon(ice, scale(frostingCol, 0.85), 0.94)
-	c.Polygon([][2]float64{at(x0+0.05, y0), at(x1-0.3, y0), at(x1-0.3, y0+0.22), at(x0+0.05, y0+0.22)}, frostingCol, 0.94)
-	rad := 0.11 * ch
-	for i := range drips {
-		f := (float64(i) + 0.5) / float64(drips)
-		x := x0 + 0.3 + (w-0.6)*f
-		l := 0.5 + 0.28*math.Sin(float64(i)*2.4+x0)
-		p, q := at(x, y0+0.3), at(x, y0+l)
-		col := frostingCol
-		if f > 0.78 {
-			col = scale(frostingCol, 0.85)
-		}
-		c.Line(p[0], p[1], q[0], q[1], min(rad, 0.3*cw), col, 0.94)
-	}
-}
-
-// candle draws a striped candle standing on the top tier at cake-local
-// column x.
-func (b *birthdayArt) candle(c *pixels.Canvas, at func(x, y float64) [2]float64, x float64, col scene.RGB) {
-	p0, p1 := at(x-0.17, 1.08), at(x+0.17, 2.02)
-	c.Polygon([][2]float64{p0, {p1[0], p0[1]}, p1, {p0[0], p1[1]}}, col, 0.92)
-	c.Polygon([][2]float64{{p0[0] + 0.62*(p1[0]-p0[0]), p0[1]}, {p1[0], p0[1]}, p1, {p0[0] + 0.62*(p1[0]-p0[0]), p1[1]}}, scale(col, 0.75), 0.92)
-	// Two light stripes winding round it.
-	h, wd := p1[1]-p0[1], p1[0]-p0[0]
-	for _, v := range []float64{0.3, 0.7} {
-		c.Line(p0[0]+0.1*wd, p0[1]+(v+0.12)*h, p1[0]-0.1*wd, p0[1]+(v-0.12)*h, max(0.4, 0.04*h), lerp(col, frostingCol, 0.6), 0.75)
-	}
-}
-
-// flame draws a candle flame standing at pixel (x, y), in shape s with
-// brightness k (0..1), the colour lerped as smooth's is, with a glow that
-// stays below the region's top edge at pixel row top.
-func (b *birthdayArt) flame(c *pixels.Canvas, x, y, cw, ch, top float64, s struct{ lean, h float64 }, k float64) {
-	h := 0.85 * s.h * ch
-	col := lerp(flameTip, flameCol, 0.4+0.6*k)
-	cy := y - 0.45*h
-	c.Glow(x, cy, 1.2*cw, min(0.75*ch, cy-top), col, 0.28+0.14*k)
-	b.pts = teardrop(b.pts, x, y, 0.3*cw, h, 0.8*s.lean*cw)
-	c.Polygon(b.pts, col, 0.95)
-	b.pts = teardrop(b.pts, x, y-0.04*ch, 0.14*cw, 0.5*h, 0.4*s.lean*cw)
-	c.Polygon(b.pts, lerp(flameCol, flameCore, 0.5+0.4*k), 0.9)
-	c.Line(x, y+0.02*ch, x, y-0.06*ch, max(0.4, 0.03*ch), scale(flameTip, 0.25), 0.9) // the wick
 }
 
 // confetto draws one fleck as a small rectangle tumbling as it falls: it

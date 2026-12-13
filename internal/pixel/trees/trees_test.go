@@ -141,7 +141,17 @@ func TestPixelTrees_MotionMatchesSmooth(t *testing.T) {
 	}
 }
 
+// diwaliHandsOff makes the scene hand Diwali to the braille renderer, as
+// it would a holiday it had no art for, until the test ends.
+func diwaliHandsOff(t *testing.T) {
+	t.Helper()
+	old := handsOff
+	handsOff = func(k events.Kind) bool { return k == events.Diwali }
+	t.Cleanup(func() { handsOff = old })
+}
+
 func TestPixelTrees_HandoffKeepsSim(t *testing.T) {
+	diwaliHandsOff(t)
 	xmas, diwali := during(t, events.Christmas), during(t, events.Diwali)
 	p := New(cols, rows, seed())
 	p.EnableEvents(nil)
@@ -191,6 +201,7 @@ func TestPixelTrees_HandoffKeepsSim(t *testing.T) {
 }
 
 func TestPixelTrees_SeasonChangeDuringHandoff(t *testing.T) {
+	diwaliHandsOff(t)
 	diwali := during(t, events.Diwali)
 	s := New(cols, rows, seed())
 	s.EnableEvents(nil)

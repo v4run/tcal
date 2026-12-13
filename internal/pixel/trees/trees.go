@@ -2,13 +2,19 @@
 // (internal/treesim) drawn as soft shapes into a pixels.Canvas. Branches are
 // anti-aliased lines, crowns are clusters of soft leaf discs, and the bench,
 // lamp, falling leaves, snow and bird are small shapes. The lamp lights
-// what is near it, and at Christmas the trees and the festoon under the
-// calendar carry fairy lights and the trees a star.
+// what is near it, and it alone tints what it lights.
 //
-// Holidays the pixel scene has no art for (New Year, Diwali, Onam,
-// Halloween and the birthday) are handed to a braille renderer
-// (internal/smooth/trees) drawing the same simulation, so nothing jumps when
-// the handoff starts or ends.
+// Every holiday the trees celebrate is painted where smooth trees draws it:
+// fairy lights and a star at Christmas, the lights and fireworks at New
+// Year, diyas at Diwali, a pookalam at Onam, a jack-o'-lantern, spiders and
+// a bat at Halloween, and balloons and a cake on the birthday. The flames,
+// the pumpkin's candle, the bulbs and the bursts glow only around
+// themselves.
+//
+// A holiday the pixel scene had no art for would be handed to a braille
+// renderer (internal/smooth/trees) drawing the same simulation, so nothing
+// jumps when the handoff starts or ends. No known holiday is handed off
+// now; the path stays for new ones.
 package trees
 
 import (
@@ -17,6 +23,7 @@ import (
 	"time"
 
 	"github.com/v4run/tcal/internal/events"
+	"github.com/v4run/tcal/internal/pixel/art"
 	"github.com/v4run/tcal/internal/pixels"
 	"github.com/v4run/tcal/internal/scene"
 	"github.com/v4run/tcal/internal/smooth/seasons"
@@ -71,13 +78,14 @@ type Scene struct {
 
 	leafPts [6][2]float64 // scratch outline, reused every Paint
 	light   lamp          // the lamp's light this frame
+	pen     art.Pen       // draws the holidays' shared shapes
 }
 
 // New returns a w×h scene that draws randomness from rng, exactly as
 // smooth trees' New would.
 func New(w, h int, rng *rand.Rand) *Scene {
 	sim := treesim.New(w, h, rng)
-	return &Scene{sim: sim, braille: smoothtrees.NewFrom(sim)}
+	return &Scene{sim: sim, braille: smoothtrees.NewFrom(sim), pen: art.Pen{Lite: true}}
 }
 
 // EnableEvents turns on holiday events, including the birthday if non-nil.
@@ -115,18 +123,16 @@ func (s *Scene) Resize(w, h int) {
 	s.braille.Resize(w, h) // a NewFrom scene only resizes its canvas
 }
 
+// handsOff reports whether the trees hand holiday k to the braille
+// renderer, having no pixel art for it. Every holiday the trees celebrate
+// has art now; tests replace this to exercise the handoff.
+var handsOff = func(events.Kind) bool { return false }
+
 // Painting reports whether the scene paints pixels: false while the trees
 // celebrate a holiday that only the braille renderer draws.
 func (s *Scene) Painting() bool {
 	k, ok := s.sim.Event()
-	if !ok {
-		return true
-	}
-	switch k {
-	case events.NewYear, events.Diwali, events.Onam, events.Halloween, events.Birthday:
-		return false
-	}
-	return true
+	return !ok || !handsOff(k)
 }
 
 // Smooth returns the braille renderer, now the owner of the simulation:
@@ -175,18 +181,25 @@ func (s *Scene) Paint(c *pixels.Canvas, b scene.Box) {
 	s.setLight(p)
 	s.paintGround(p, lk, w)
 	s.paintLight(p)
+	s.paintSky(c)
 	s.paintCarpet(p, lk)
 	xmas := s.sim.Celebrating(events.Christmas)
-	for _, t := range s.sim.Trees() {
+	lights := xmas || s.sim.Celebrating(events.NewYear)
+	spiders := s.sim.Celebrating(events.Halloween)
+	for i, t := range s.sim.Trees() {
 		s.paintTree(p, lk, t)
-		if xmas {
-			s.paintLights(p, t)
+		if lights {
+			s.paintLights(p, t, xmas)
+		}
+		if spiders {
+			s.paintSpiders(p, i, t)
 		}
 	}
-	if xmas {
+	if lights {
 		s.paintFestoon(p) // behind the lamp post it hangs from
 	}
 	s.paintPark(p, lk)
+	s.paintEvent(p)
 	s.paintFalling(p, lk)
 	s.paintBird(p)
 }
@@ -450,10 +463,14 @@ func (s *Scene) leaf(x, y, l, hw, angle float64) [][2]float64 {
 
 // paintBird draws the bird: a round body, a head, a tail and a wing,
 // facing where it goes. Perched it rests its wing and now and then pecks;
-// flying, its wings beat.
+// flying, its wings beat. At Halloween it is a bat.
 func (s *Scene) paintBird(p painter) {
 	b, ok := s.sim.Bird()
 	if !ok {
+		return
+	}
+	if s.sim.Celebrating(events.Halloween) {
+		s.paintBat(p, b)
 		return
 	}
 	d, u := b.Dir, p.u
