@@ -158,17 +158,17 @@ func TestNewScene_PixelSeasonsIsPixelScene(t *testing.T) {
 
 func TestNewScene_PixelFallsBackToSmooth(t *testing.T) {
 	now := localDay(time.April, 1)
-	for name, style := range map[string]string{"rain": StyleSmooth, "life": StyleClassic} {
+	for _, name := range []string{"life", "langton", "automaton", "ants"} {
 		got := newScene(name, 80, 24, BackgroundOptions{Style: StylePixel}, now)
-		want := newScene(name, 80, 24, BackgroundOptions{Style: style}, now)
+		want := newScene(name, 80, 24, BackgroundOptions{Style: StyleSmooth}, now)
 		if reflect.TypeOf(got) != reflect.TypeOf(want) {
-			t.Errorf("%s: pixel gave %T, want %T as in %s", name, got, want, style)
+			t.Errorf("%s: pixel gave %T, want %T as in smooth", name, got, want)
 		}
 	}
 }
 
 func TestWithPixel_NoOpForGlyphScene(t *testing.T) {
-	m := runnerModel(80, 24).WithBackground("rain", BackgroundOptions{Style: StylePixel})
+	m := runnerModel(80, 24).WithBackground("life", BackgroundOptions{Style: StylePixel})
 	if m = m.WithPixel(&recorder{}, PixelOptions{PPC: 4}); m.px != nil {
 		t.Error("WithPixel enabled pixels for a glyph scene")
 	}

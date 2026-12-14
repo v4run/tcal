@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/v4run/tcal/internal/scene"
+	lavasim "github.com/v4run/tcal/internal/sim/lava"
 )
 
 const dt = 33 * time.Millisecond
@@ -43,7 +44,7 @@ func centroid(s *Scene) (x, y float64, n int) {
 
 func lone(vx, vy float64) *Scene {
 	s := New(200, 60, rand.New(rand.NewPCG(1, 2)))
-	s.blobs = []blob{{x: 80, y: 20, vx: vx, vy: vy, r: 5}}
+	s.sim.SetBlobs([]lavasim.Blob{{X: 80, Y: 20, VX: vx, VY: vy, R: 5}})
 	s.Step(0)
 	return s
 }
@@ -99,18 +100,6 @@ func TestLava_ColourByHeat(t *testing.T) {
 	}
 }
 
-func TestLava_BlobsStayOnScreen(t *testing.T) {
-	s := New(80, 24, rand.New(rand.NewPCG(3, 4)))
-	for range 3000 {
-		s.Step(dt)
-		for _, b := range s.blobs {
-			if b.x < 0 || b.x > 80 || b.y < 0 || b.y > 24 {
-				t.Fatalf("blob escaped: %+v", b)
-			}
-		}
-	}
-}
-
 func TestLava_ResizeAndTiny(t *testing.T) {
 	s := New(80, 24, rand.New(rand.NewPCG(1, 2)))
 	for _, sz := range [][2]int{{200, 60}, {1, 1}, {0, 0}, {0, 10}, {10, 0}, {-1, -1}, {40, 12}} {
@@ -126,14 +115,5 @@ func TestLava_ResizeAndTiny(t *testing.T) {
 	}
 	if s.Interval() != dt {
 		t.Fatal("interval")
-	}
-}
-
-func TestLava_BlobCount(t *testing.T) {
-	for seed := uint64(0); seed < 20; seed++ {
-		s := New(100, 30, rand.New(rand.NewPCG(seed, seed)))
-		if n := len(s.blobs); n < minBlobs || n > maxBlobs {
-			t.Fatalf("%d blobs", n)
-		}
 	}
 }

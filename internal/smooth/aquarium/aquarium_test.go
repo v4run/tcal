@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/v4run/tcal/internal/scene"
+	aquariumsim "github.com/v4run/tcal/internal/sim/aquarium"
 )
 
 const dt = 33 * time.Millisecond
@@ -31,8 +32,9 @@ func lit(s *Scene, dx, dy int) bool {
 // litDots returns every plotted dot.
 func litDots(s *Scene) [][2]int {
 	var out [][2]int
-	for dy := 0; dy < s.h*4; dy++ {
-		for dx := 0; dx < s.w*2; dx++ {
+	w, h := s.sim.Size()
+	for dy := 0; dy < h*4; dy++ {
+		for dx := 0; dx < w*2; dx++ {
 			if lit(s, dx, dy) {
 				out = append(out, [2]int{dx, dy})
 			}
@@ -42,25 +44,23 @@ func litDots(s *Scene) [][2]int {
 }
 
 // lone empties the tank but for one fish, with no bubbles, weeds or turns.
-func (s *Scene) lone(f fish) {
-	s.fish = []fish{f}
-	s.bubbles, s.weeds = nil, nil
-	s.bubbleRate, s.turnRate = 0, 0
+func (s *Scene) lone(f aquariumsim.Fish) {
+	s.sim.Hold([]aquariumsim.Fish{f}, nil)
+	s.sim.ClearWeeds()
 }
 
 func TestAquarium_FishGlide(t *testing.T) {
 	for _, dir := range []int{1, -1} {
 		s := newTest(120, 40, 1)
 		const x0, base, v = 50.25, 12.0, 2.5
-		f := fish{x: x0, base: base, dir: dir, speed: v, shape: 3, period: 4, phase: 0.3}
+		f := aquariumsim.Fish{X: x0, Base: base, Dir: dir, Speed: v, Shape: 3, Period: 4, Phase: 0.3}
 		s.lone(f)
-		s.t = 0
 		s.Step(0)
 		for i := 1; i <= 100; i++ {
 			s.Step(dt)
 			tt := float64(i) * dt.Seconds()
 			wantX := int(math.Floor(2 * (x0 + float64(dir)*v*tt)))
-			wantY := int(math.Floor(4 * (base + bobAmp*math.Sin(2*math.Pi*tt/f.period+f.phase))))
+			wantY := int(math.Floor(4 * (base + aquariumsim.BobAmp*math.Sin(2*math.Pi*tt/f.Period+f.Phase))))
 			ds := litDots(s)
 			gx, gy := math.MaxInt, math.MaxInt
 			for _, d := range ds {
@@ -80,13 +80,13 @@ func TestAquarium_FishGlide(t *testing.T) {
 func TestAquarium_FishTurnMirrored(t *testing.T) {
 	for shape := range shapes {
 		s := newTest(120, 40, 2)
-		s.lone(fish{x: 30.25, base: 10, dir: 1, speed: 2, shape: shape, period: 5})
+		s.lone(aquariumsim.Fish{X: 30.25, Base: 10, Dir: 1, Speed: 2, Shape: shape, Period: 5})
 		s.Step(0)
 		right := litDots(s)
-		x0 := int(math.Floor(2 * s.fish[0].x))
-		s.fish[0].turn()
-		if s.fish[0].x != 30.25 {
-			t.Fatalf("shape %d: turning moved the fish to %v", shape, s.fish[0].x)
+		x0 := int(math.Floor(2 * s.sim.Fish()[0].X))
+		s.sim.Fish()[0].Turn()
+		if x := s.sim.Fish()[0].X; x != 30.25 {
+			t.Fatalf("shape %d: turning moved the fish to %v", shape, x)
 		}
 		s.Step(0)
 		left := map[[2]int]bool{}
@@ -109,45 +109,18 @@ func TestAquarium_FishTurnMirrored(t *testing.T) {
 			t.Fatalf("shape %d: fish looks the same both ways", shape)
 		}
 	}
-	// Fish turn at random, in place: a high rate turns a lone fish within
-	// one frame, and the classic rate turns some fish within a few minutes.
-	s := newTest(120, 40, 3)
-	s.lone(fish{x: 30.25, base: 10, dir: 1, speed: 2, period: 5})
-	s.turnRate = 1e6
-	s.Step(dt)
-	if f := s.fish[0]; f.dir != -1 || math.Abs(f.x-(30.25+2*dt.Seconds())) > 1e-9 {
-		t.Fatalf("fish did not turn in place: dir %d x %v", f.dir, f.x)
-	}
-	s = newTest(120, 40, 4)
-	turns := 0
-	for range int(3 * time.Minute / dt) {
-		before := s.turns
-		s.Step(dt)
-		turns += s.turns - before
-	}
-	if turns == 0 {
-		t.Fatal("no fish turned in three minutes")
-	}
 }
 
-// Bubbles rise a fraction of a row per frame and pop at the surface.
-func TestAquarium_BubblesRise(t *testing.T) {
+// A rising bubble is drawn every frame until it pops, and a burst after.
+func TestAquarium_BubblesDrawn(t *testing.T) {
 	s := newTest(80, 30, 4)
-	s.lone(fish{x: -100, base: 5, dir: -1, speed: 0, period: 5})
-	s.fish = nil
-	const v = 2.0
-	s.bubbles = []bubble{{x: 40.25, x0: 40.25, y: 28, speed: v}}
-	prev := 28.0
+	s.sim.Hold(nil, []aquariumsim.Bubble{{X: 40.25, X0: 40.25, Y: 28, Speed: 2}})
+	s.sim.ClearWeeds()
 	for i := 1; ; i++ {
 		s.Step(dt)
-		b := s.bubbles[0]
-		if b.popped > 0 {
+		if len(s.sim.Bubbles()) == 0 {
 			break
 		}
-		if d := prev - b.y; math.Abs(d-v*dt.Seconds()) > 1e-9 || d >= 1 {
-			t.Fatalf("step %d: rose %v rows, want %v", i, d, v*dt.Seconds())
-		}
-		prev = b.y
 		if len(litDots(s)) == 0 {
 			t.Fatalf("step %d: bubble not drawn", i)
 		}
@@ -155,31 +128,29 @@ func TestAquarium_BubblesRise(t *testing.T) {
 			t.Fatal("bubble never popped")
 		}
 	}
-	for range 20 {
-		s.Step(dt)
-	}
-	if len(s.bubbles) != 0 {
-		t.Fatalf("%d bubbles left after popping", len(s.bubbles))
+	if len(litDots(s)) != 0 {
+		t.Fatal("dots left after the bubble went")
 	}
 }
 
 func TestAquarium_SeaweedSways(t *testing.T) {
 	s := newTest(80, 30, 5)
-	s.fish, s.bubbles, s.bubbleRate = nil, nil, 0
-	if len(s.weeds) == 0 {
+	s.sim.Hold(nil, nil)
+	if len(s.sim.Weeds()) == 0 {
 		t.Fatal("no seaweed")
 	}
-	wd := s.weeds[0]
-	tipRow := s.h*4 - wd.h*4
+	wd := s.sim.Weeds()[0]
+	w, h := s.sim.Size()
+	tipRow := h*4 - wd.H*4
 	tips := map[int]bool{}
 	for range 100 {
 		s.Step(dt)
-		for dx := 0; dx < s.w*2; dx++ {
-			if lit(s, dx, tipRow) && abs(dx-wd.x*2) < 6 {
+		for dx := 0; dx < w*2; dx++ {
+			if lit(s, dx, tipRow) && abs(dx-wd.X*2) < 6 {
 				tips[dx] = true
 			}
 		}
-		if !lit(s, wd.x*2, s.h*4-1) && !lit(s, wd.x*2+1, s.h*4-1) {
+		if !lit(s, wd.X*2, h*4-1) && !lit(s, wd.X*2+1, h*4-1) {
 			t.Fatal("seaweed base moved")
 		}
 	}
@@ -188,13 +159,9 @@ func TestAquarium_SeaweedSways(t *testing.T) {
 	}
 }
 
-func TestAquarium_FishCountAndPalette(t *testing.T) {
-	for _, sz := range [][2]int{{80, 24}, {200, 60}, {20, 10}} {
-		s := newTest(sz[0], sz[1], 6)
-		want := min(maxFish, max(1, sz[0]*sz[1]/cellsPerFish))
-		if len(s.fish) != want {
-			t.Errorf("%v: %d fish, want %d", sz, len(s.fish), want)
-		}
+func TestAquarium_Palette(t *testing.T) {
+	if len(fishCols) != aquariumsim.Hues {
+		t.Fatalf("%d fish colours, sim has %d hues", len(fishCols), aquariumsim.Hues)
 	}
 	s := newTest(120, 40, 7)
 	allowed := map[scene.RGB]bool{bubbleCol: true, weedCol: true}
@@ -250,4 +217,17 @@ func abs(x int) int {
 		return -x
 	}
 	return x
+}
+
+// The sim steps fish using its own table of fish sizes; they must match the
+// sprites.
+func TestAquarium_SimKnowsShapeSizes(t *testing.T) {
+	if len(shapes) != aquariumsim.Shapes {
+		t.Fatalf("%d shapes, sim has %d", len(shapes), aquariumsim.Shapes)
+	}
+	for i, sh := range shapes {
+		if sh.w != aquariumsim.ShapeWidth(i) || sh.h != aquariumsim.ShapeHeight(i) {
+			t.Errorf("shape %d is %d×%d dots, sim says %d×%d", i, sh.w, sh.h, aquariumsim.ShapeWidth(i), aquariumsim.ShapeHeight(i))
+		}
+	}
 }

@@ -7,7 +7,18 @@ import (
 	"strings"
 
 	"github.com/v4run/tcal/internal/kitty"
+	pxaquarium "github.com/v4run/tcal/internal/pixel/aquarium"
+	pxcoast "github.com/v4run/tcal/internal/pixel/coast"
+	pxcontainer "github.com/v4run/tcal/internal/pixel/container"
+	pxflow "github.com/v4run/tcal/internal/pixel/flow"
+	pxharbor "github.com/v4run/tcal/internal/pixel/harbor"
+	pxhourglass "github.com/v4run/tcal/internal/pixel/hourglass"
+	pxlava "github.com/v4run/tcal/internal/pixel/lava"
+	pxrain "github.com/v4run/tcal/internal/pixel/rain"
 	pxseasons "github.com/v4run/tcal/internal/pixel/seasons"
+	pxsky "github.com/v4run/tcal/internal/pixel/sky"
+	pxstarfield "github.com/v4run/tcal/internal/pixel/starfield"
+	pxtrain "github.com/v4run/tcal/internal/pixel/train"
 	pxtrees "github.com/v4run/tcal/internal/pixel/trees"
 	"github.com/v4run/tcal/internal/pixels"
 	"github.com/v4run/tcal/internal/scene"
@@ -16,12 +27,49 @@ import (
 // pixelBackgrounds holds the pixel style's constructors. A name missing here
 // falls back to its smooth constructor, then to its classic one.
 var pixelBackgrounds = map[string]func(w, h int, rng *rand.Rand, o BackgroundOptions) scene.Scene{
+	"aquarium": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxaquarium.New(w, h, rng)
+	},
+	"coast": func(w, h int, rng *rand.Rand, o BackgroundOptions) scene.Scene {
+		s := pxcoast.New(w, h, rng)
+		if o.Events {
+			s.EnableEvents(o.Birthday)
+		}
+		return s
+	},
+	"container": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxcontainer.New(w, h, rng)
+	},
+	"flow": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxflow.New(w, h, rng)
+	},
+	"harbor": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxharbor.New(w, h, rng)
+	},
+	"hourglass": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxhourglass.New(w, h, rng)
+	},
+	"lava": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxlava.New(w, h, rng)
+	},
+	"rain": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxrain.New(w, h, rng)
+	},
 	"seasons": func(w, h int, rng *rand.Rand, o BackgroundOptions) scene.Scene {
 		s := pxseasons.New(w, h, rng)
 		if o.Events {
 			s.EnableEvents(o.Birthday)
 		}
 		return s
+	},
+	"sky": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxsky.New(w, h, rng)
+	},
+	"starfield": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxstarfield.New(w, h, rng)
+	},
+	"train": func(w, h int, rng *rand.Rand, _ BackgroundOptions) scene.Scene {
+		return pxtrain.New(w, h, rng)
 	},
 	"trees": func(w, h int, rng *rand.Rand, o BackgroundOptions) scene.Scene {
 		s := pxtrees.New(w, h, rng)

@@ -10,26 +10,19 @@ import (
 
 	"github.com/v4run/tcal/internal/dots"
 	"github.com/v4run/tcal/internal/scene"
+	harborsim "github.com/v4run/tcal/internal/sim/harbor"
 )
 
 // Height is the number of rows the strip occupies at the bottom of the
 // screen, the same as classic: the water line plus the tallest ship.
-const Height = 6
+const Height = harborsim.Height
 
 // MinWidth is the narrowest screen the scene will draw on.
-const MinWidth = 40
+const MinWidth = harborsim.MinWidth
 
-// Classic timing, converted from its 50 ms ticks.
 const (
-	step       = 33 * time.Millisecond
-	classicTk  = 50 * time.Millisecond
-	firstWait  = 45 * classicTk   // max wait before the first ship
-	minWait    = 450 * classicTk  // minimum empty sea between ships
-	waitSpread = 1350 * classicTk // extra random empty sea
-	minPeriod  = 2                // fastest ship: classic ticks per column
-	periodSpan = 3                // periods are minPeriod..minPeriod+periodSpan-1
-	minGap     = 12               // minimum columns between a ship and its companion
-	gapSpread  = 30               // extra random columns between companions
+	step      = harborsim.Step
+	classicTk = 50 * time.Millisecond
 )
 
 // waterSpeed is the drift of the water pattern in columns per second
@@ -38,31 +31,22 @@ var waterSpeed = 1 / (15 * classicTk.Seconds())
 
 // Dot rows of the strip (Height*4 = 24): the bridge stands on rows 0-11,
 // cargo on rows 4-11, the hull fills rows 12-19 and the water rows 20-23.
+// The ship's size and cargo layout come from the sim.
 const (
-	deckRow   = 12
+	deckRow   = harborsim.DeckRow
 	hullBot   = 19
-	cargoTop  = 4
-	boxH      = 4  // dot rows in a small container
 	bridgeX   = 4  // dot column of the bridge's left wall
 	bridgeW   = 6  // dot width of the bridge
-	cargoX    = 13 // dot column where cargo starts
-	cargoGap  = 2  // dots between containers
-	bowDeck   = 10 // dots of deck ahead of the cargo
-	bigW      = 29 // dot width of the big container
 	waterLine = 21 // dot row of the ripple's crest
 )
-
-// smallW are the dot widths of small containers (classic: 4 or 5 columns).
-// Odd widths put a rib on both end walls.
-var smallW = [2]int{9, 11}
 
 var (
 	hullCol  = scene.RGB{R: 150, G: 110, B: 80}
 	sailCol  = scene.RGB{R: 220, G: 220, B: 215}
 	waterCol = scene.RGB{R: 80, G: 120, B: 170}
 	bigCol   = scene.RGB{R: 175, G: 80, B: 65} // the container scene's container
-	// boxCols are muted container paints.
-	boxCols = []scene.RGB{
+	// boxCols are muted container paints, indexed by a Container's Col.
+	boxCols = [harborsim.Paints]scene.RGB{
 		{R: 170, G: 85, B: 70},
 		{R: 190, G: 150, B: 80},
 		{R: 90, G: 125, B: 160},
@@ -84,35 +68,38 @@ type pix struct {
 	col    scene.RGB
 }
 
-type ship struct {
-	art   []pix   // facing its direction of travel
-	w     int     // width in dots
-	x     float64 // screen column of the left edge
-	dir   int     // +1 sails right, -1 sails left
-	speed float64 // columns per second
-}
-
-func (sh *ship) width() float64 { return float64(sh.w) / 2 }
-
 // Scene is the harbour.
 type Scene struct {
-	rng   *rand.Rand
-	w, h  int
-	t     float64 // seconds elapsed, for the water
-	ships []*ship
-	wait  float64 // seconds until the next ship on an empty sea
-	// pending is a companion waiting for room behind ships[0].
-	pending    *ship
-	pendingGap float64
-	canvas     dots.Canvas // the strip, Height rows
+	sim    *harborsim.Sim
+	own    bool                      // whether the scene steps and resizes its sim
+	art    map[*harborsim.Ship][]pix // each ship's art, built once
+	canvas dots.Canvas               // the strip, Height rows
 }
 
 // New returns a w×h scene that draws randomness from rng.
 func New(w, h int, rng *rand.Rand) *Scene {
-	s := &Scene{rng: rng}
-	s.wait = rng.Float64() * firstWait.Seconds()
-	s.Resize(w, h)
+	s := &Scene{sim: harborsim.New(w, h, rng), own: true, art: map[*harborsim.Ship][]pix{}}
+	s.Render()
 	return s
+}
+
+// NewFrom returns a scene that draws sim. It does not step or resize sim:
+// whoever owns sim does, and calls Render after.
+func NewFrom(sim *harborsim.Sim) *Scene {
+	s := &Scene{sim: sim, art: map[*harborsim.Ship][]pix{}}
+	s.Render()
+	return s
+}
+
+// Sim is the simulation the scene draws.
+func (s *Scene) Sim() *harborsim.Sim { return s.sim }
+
+// Own makes a scene from NewFrom the owner of its sim: from then on its
+// Step and Resize drive the sim too, as a scene from New does. Whoever
+// owned the sim before must stop driving it.
+func (s *Scene) Own() {
+	s.own = true
+	s.Render()
 }
 
 // Interval is the delay between Ticks.
@@ -121,115 +108,57 @@ func (s *Scene) Interval() time.Duration { return step }
 // Tick advances one interval.
 func (s *Scene) Tick() { s.Step(step) }
 
-// Resize changes the screen size, dropping ships now off screen.
+// Resize changes the screen size, dropping ships now off screen. A scene
+// from NewFrom leaves resizing to the sim's owner and only redraws.
 func (s *Scene) Resize(w, h int) {
-	s.w, s.h = max(w, 0), max(h, 0)
-	s.cull()
-	s.canvas.Reset(s.w, Height)
-	s.render()
+	if s.own {
+		s.sim.Resize(w, h)
+	}
+	s.Render()
 }
 
-// Step advances the ships and the water by dt.
+// Step advances the ships and the water by dt. A scene from NewFrom leaves
+// stepping to the sim's owner and only redraws.
 func (s *Scene) Step(dt time.Duration) {
-	sec := max(dt, 0).Seconds()
-	s.t += sec
-	for _, sh := range s.ships {
-		sh.x += float64(sh.dir) * sh.speed * sec
+	if s.own {
+		s.sim.Step(dt)
 	}
-	s.cull()
-	if s.pending != nil && (len(s.ships) == 0 || s.roomBehind(s.ships[0]) >= s.pendingGap) {
-		s.ships = append(s.ships, s.pending)
-		s.pending = nil
-	}
-	if len(s.ships) == 0 && s.pending == nil {
-		if s.wait -= sec; s.wait <= 0 {
-			s.launch()
-			s.wait = minWait.Seconds() + s.rng.Float64()*waitSpread.Seconds()
-		}
-	}
-	s.render()
+	s.Render()
 }
 
 // Glyph returns the rune at screen (x, y), or 0 for empty. The scene hides
 // whole when its strip would touch the calendar box b.
 func (s *Scene) Glyph(x, y int, b scene.Box) rune {
-	if s.w < MinWidth || b.Y1 >= s.h-Height {
+	w, h := s.sim.Size()
+	if w < MinWidth || b.Y1 >= h-Height {
 		return 0
 	}
-	return s.canvas.Glyph(x, y-(s.h-Height))
+	return s.canvas.Glyph(x, y-(h-Height))
 }
 
 // RGB returns the colour of the glyph at (x, y).
 func (s *Scene) RGB(x, y int, _ scene.Box) scene.RGB {
-	return s.canvas.RGB(x, y-(s.h-Height))
+	_, h := s.sim.Size()
+	return s.canvas.RGB(x, y-(h-Height))
 }
 
-// speed converts a classic period (ticks per column) to columns per second.
-func speed(period int) float64 { return 1 / (float64(period) * classicTk.Seconds()) }
-
-// launch sends a ship onto the empty sea and, sometimes, queues a companion
-// no faster than it to follow in the same direction.
-func (s *Scene) launch() {
-	dir := 1
-	if s.rng.IntN(2) == 0 {
-		dir = -1
+// shipArt returns sh's art, building it the first time it is drawn.
+func (s *Scene) shipArt(sh *harborsim.Ship) []pix {
+	art, ok := s.art[sh]
+	if !ok {
+		art = buildArt(sh)
+		s.art[sh] = art
 	}
-	period := minPeriod + s.rng.IntN(periodSpan)
-	s.ships = append(s.ships, s.newShip(dir, speed(period)))
-	if s.rng.IntN(4) == 0 {
-		s.pending = s.newShip(dir, speed(period+s.rng.IntN(2)))
-		s.pendingGap = float64(minGap + s.rng.IntN(gapSpread))
-	}
+	return art
 }
 
-// newShip builds a ship just off the edge it enters from.
-func (s *Scene) newShip(dir int, v float64) *ship {
-	art, w := s.buildArt(dir)
-	sh := &ship{art: art, w: w, dir: dir, speed: v}
-	if dir > 0 {
-		sh.x = -sh.width()
-	} else {
-		sh.x = float64(s.w)
-	}
-	return sh
-}
-
-// roomBehind is the number of clear columns between the edge sh entered
-// from and its stern.
-func (s *Scene) roomBehind(sh *ship) float64 {
-	if sh.dir > 0 {
-		return sh.x
-	}
-	return float64(s.w) - (sh.x + sh.width())
-}
-
-// cull drops ships that have sailed fully off screen.
-func (s *Scene) cull() {
-	kept := s.ships[:0]
-	for _, sh := range s.ships {
-		if !((sh.dir > 0 && sh.x >= float64(s.w)) || (sh.dir < 0 && sh.x+sh.width() <= 0)) {
-			kept = append(kept, sh)
-		}
-	}
-	s.ships = kept
-}
-
-// buildArt draws a random right-facing ship, mirrored for dir < 0: a white
-// bridge at the stern, containers on deck and a hull with a raked bow.
-// Neighbouring parts are at least one dot apart, so no cell mixes colours.
-func (s *Scene) buildArt(dir int) ([]pix, int) {
+// buildArt draws a ship, right-facing and mirrored for Dir < 0: a white
+// bridge at the stern, the sim's containers on deck and a hull with a raked
+// bow. Neighbouring parts are at least one dot apart, so no cell mixes
+// colours.
+func buildArt(sh *harborsim.Ship) []pix {
 	var art []pix
 	put := func(x, y int, c scene.RGB) { art = append(art, pix{x, y, c}) }
-	box := func(x0, y0, w, h int, c scene.RGB) {
-		for y := y0; y < y0+h; y++ {
-			for x := x0; x < x0+w; x++ {
-				edge := y == y0 || y == y0+h-1 || x == x0 || x == x0+w-1
-				if edge || (x-x0)%2 == 0 {
-					put(x, y, c)
-				}
-			}
-		}
-	}
 
 	// Bridge: a roof, a row of windows and a solid tower down to the deck.
 	for x := bridgeX - 1; x <= bridgeX+bridgeW; x++ {
@@ -244,24 +173,21 @@ func (s *Scene) buildArt(dir int) ([]pix, int) {
 		}
 	}
 
-	x := cargoX
-	paint := s.painter()
-	if s.rng.IntN(4) == 0 {
-		box(x, cargoTop, bigW, deckRow-cargoTop, bigCol)
-		x += bigW + cargoGap
-	} else {
-		for n := 1 + s.rng.IntN(3); n > 0; {
-			w := smallW[s.rng.IntN(2)]
-			box(x, deckRow-boxH, w, boxH, paint())
-			n--
-			if n > 0 && s.rng.IntN(2) == 0 {
-				box(x, deckRow-2*boxH, w, boxH, paint())
-				n--
+	for _, c := range sh.Cargo {
+		col := bigCol
+		if c.Col != harborsim.BigCol {
+			col = boxCols[c.Col]
+		}
+		for y := c.Y; y < c.Y+c.H; y++ {
+			for x := c.X; x < c.X+c.W; x++ {
+				edge := y == c.Y || y == c.Y+c.H-1 || x == c.X || x == c.X+c.W-1
+				if edge || (x-c.X)%2 == 0 {
+					put(x, y, col)
+				}
 			}
-			x += w + cargoGap
 		}
 	}
-	width := x - cargoGap + bowDeck
+	width := sh.W
 
 	// Hull in outline: a two-dot gunwale, the stern wall, a raked bow and
 	// a two-dot keel.
@@ -276,47 +202,57 @@ func (s *Scene) buildArt(dir int) ([]pix, int) {
 		}
 	}
 
-	if dir < 0 {
+	if sh.Dir < 0 {
 		for i := range art {
 			art[i].dx = width - 1 - art[i].dx
 		}
 	}
-	return art, width
+	return art
 }
 
-// painter returns a source of container paints in which neighbours differ.
-func (s *Scene) painter() func() scene.RGB {
-	prev := -1
-	return func() scene.RGB {
-		i := s.rng.IntN(len(boxCols))
-		if i == prev {
-			i = (i + 1) % len(boxCols)
-		}
-		prev = i
-		return boxCols[i]
+// Render redraws the strip from the sim as it is now: water first, ships
+// over it.
+func (s *Scene) Render() {
+	w, _ := s.sim.Size()
+	if cw, ch := s.canvas.Size(); cw != w || ch != Height {
+		s.canvas.Reset(w, Height)
 	}
-}
-
-// render redraws the strip: water first, ships over it.
-func (s *Scene) render() {
 	s.canvas.Clear()
-	if s.w == 0 {
+	if w == 0 {
 		return
 	}
-	s.water()
-	for _, sh := range s.ships {
-		for _, p := range sh.art {
-			s.canvas.Dot(sh.x+float64(p.dx)/2, float64(p.dy)/4, p.col)
+	s.water(w)
+	ships := s.sim.Ships()
+	for _, sh := range ships {
+		for _, p := range s.shipArt(sh) {
+			s.canvas.Dot(sh.X+float64(p.dx)/2, float64(p.dy)/4, p.col)
 		}
 	}
+	if len(s.art) > len(ships) {
+		for sh := range s.art {
+			if !contains(ships, sh) {
+				delete(s.art, sh)
+			}
+		}
+	}
+}
+
+func contains(ships []*harborsim.Ship, sh *harborsim.Ship) bool {
+	for _, o := range ships {
+		if o == sh {
+			return true
+		}
+	}
+	return false
 }
 
 // water draws a rippling line that drifts as a whole, with foam glints that
 // come and go.
-func (s *Scene) water() {
-	shift := int(math.Floor(s.t * waterSpeed * 2))
-	glint := int(s.t / 0.4)
-	for dx := range s.w * 2 {
+func (s *Scene) water(w int) {
+	t := s.sim.T()
+	shift := int(math.Floor(t * waterSpeed * 2))
+	glint := int(t / 0.4)
+	for dx := range w * 2 {
 		wx := dx + shift
 		y := waterLine
 		if (wx/3)%2 != 0 {

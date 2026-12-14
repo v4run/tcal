@@ -21,6 +21,10 @@ var pixelTickCases = []pixelTickCase{
 	{"trees/newyear", "trees", time.Date(2026, time.January, 1, 0, 30, 0, 0, time.Local)},
 	{"trees/christmas", "trees", localDay(time.December, 25)},
 	{"seasons/onam", "seasons", localDay(time.August, 26)},
+	{"lava", "lava", localDay(time.March, 14)},
+	{"starfield", "starfield", localDay(time.March, 14)},
+	{"flow", "flow", localDay(time.March, 14)},
+	{"coast/newyear", "coast", time.Date(2026, time.January, 1, 0, 30, 0, 0, time.Local)},
 }
 
 // seededPixelModel is pixelModelOf with the background built from a fixed
